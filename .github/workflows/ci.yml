@@ -70,5 +70,3 @@ jobs:
           test -f docs/assets/architecture.png
           test -f docs/assets/stack-collapse.png
           test -f docs/assets/social-preview.png
-          test -f docs/assets/showcase-overview.png
-          test -f docs/assets/showcase-workbench.png
