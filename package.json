@@ -5,6 +5,7 @@
   "type": "module",
   "license": "MIT",
   "description": "Zero-OS formal state-machine synthesis observatory & Rust #![no_std] Wasm workbench (metal-smt CDCL/LRAT + Trace2FSM + Cloudflare Workers Edge).",
+  "homepage": "https://metal.thisness.us",
   "repository": {
     "type": "git",
     "url": "https://github.com/mischa-thisness/verified-metal.git"

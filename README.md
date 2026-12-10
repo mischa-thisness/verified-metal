@@ -5,10 +5,11 @@
 <!-- oled-neon:hero:end -->
 
 <p align="center">
+  <a href="https://metal.thisness.us/"><img src="https://img.shields.io/badge/LIVE_WORKBENCH-metal.thisness.us-00FF9D?style=for-the-badge&logo=cloudflare&logoColor=white&labelColor=141418" alt="Live Workbench metal.thisness.us" /></a>
+  <a href="https://mcp.metal.thisness.us/"><img src="https://img.shields.io/badge/REMOTE_MCP-mcp.metal.thisness.us-00F0FF?style=for-the-badge&labelColor=141418" alt="Remote MCP mcp.metal.thisness.us" /></a>
   <a href="https://github.com/mischa-thisness/verified-metal/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/mischa-thisness/verified-metal/ci.yml?branch=main&style=for-the-badge&label=CI_RUST_WASM_%26_SMT&labelColor=141418" alt="CI Proof & Mutant Gate" /></a>
-  <a href="docs/HARDWARE_90PCT.md"><img src="https://img.shields.io/badge/SILICON-TOP_90%25_GLOBAL_HARDWARE-00F0FF?style=for-the-badge&labelColor=141418" alt="Top 90% Global Hardware" /></a>
   <a href="scripts/build_wasm.mjs"><img src="https://img.shields.io/badge/RUST_no__std-3_WASM_CORES_%C2%B7_8.9_KiB_Br11-F97316?style=for-the-badge&logo=rust&logoColor=white&labelColor=141418" alt="3 Rust Wasm Cores 8.9 KiB" /></a>
-  <a href="docs/SMT_SOLVER_PLAN.md"><img src="https://img.shields.io/badge/METAL--SMT-CDCL_%2B_LRAT_%C2%B7_5%2F5_MUTANTS-00FF9D?style=for-the-badge&labelColor=141418" alt="metal-smt CDCL + LRAT" /></a>
+  <a href="docs/HARDWARE_90PCT.md"><img src="https://img.shields.io/badge/SILICON-TOP_90%25_GLOBAL-00F0FF?style=for-the-badge&labelColor=141418" alt="Top 90% Global Hardware" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/LICENSE-MIT-71717A?style=for-the-badge&labelColor=141418" alt="MIT License" /></a>
 </p>
 
@@ -32,7 +33,9 @@
 <!-- oled-neon:showcase:start -->
 ## Live Product Page & Rust Wasm Proof Workbench
 
-Built on the exact **zero-framework, single-URL `#000000` OLED + `#![no_std]` Rust Wasm + Cloudflare Workers** architecture of [`physproof-live`](https://github.com/mischa-thisness/physproof-live): zero React, zero bundlers, strict no-`unsafe-inline` CSP, read-only Streamable HTTP Remote MCP (`POST /mcp`), and **`8.9 KiB` Brotli-11** across all three compiled Rust WebAssembly engines.
+Live in production at [**`https://metal.thisness.us/`**](https://metal.thisness.us/) (Read-Only Remote MCP: [**`https://mcp.metal.thisness.us/`**](https://mcp.metal.thisness.us/)).
+
+Built on the exact **zero-framework, single-URL `#000000` OLED + `#![no_std]` Rust Wasm + Cloudflare Workers** architecture of [`physproof-live`](https://github.com/mischa-thisness/physproof-live): zero React, zero bundlers, strict no-`unsafe-inline` CSP, read-only Streamable HTTP Remote MCP (`POST /mcp` & `https://mcp.metal.thisness.us/`), and **`8.9 KiB` Brotli-11** across all three compiled Rust WebAssembly engines.
 
 <p align="center">
   <img src="docs/assets/showcase-overview.png" alt="Verified Metal — Live OLED-Neon Product Page & Interactive Stack Collapse" width="100%" />

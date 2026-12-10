@@ -289,7 +289,7 @@ export default {
     const url = new URL(request.url);
     const path = url.pathname;
 
-    if (path === '/mcp' && request.method === 'POST') {
+    if ((path === '/mcp' || (url.hostname === 'mcp.metal.thisness.us' && path === '/')) && request.method === 'POST') {
       return handleMcp(request);
     }
 
@@ -346,8 +346,9 @@ export default {
         });
       }
 
-      const assetRes = await env.ASSETS.fetch(new Request(new URL('/index.html', url.origin), request));
+      const assetRes = await env.ASSETS.fetch(new Request(new URL('/', url.origin)));
       const headers = new Headers(assetRes.headers);
+      headers.set('Content-Type', 'text/html; charset=utf-8');
       headers.set('Content-Security-Policy', CSP_HEADER);
       headers.set('Link', EARLY_HINTS);
       headers.set('X-Content-Type-Options', 'nosniff');

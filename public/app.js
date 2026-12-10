@@ -148,8 +148,9 @@ function initOverview() {
   // Update MCP snippet origin to live deployment host
   const mcpEl = $('#mcp-snippet');
   if (mcpEl && location.origin.startsWith('http')) {
+    const mcpUrl = location.hostname === 'metal.thisness.us' ? 'https://mcp.metal.thisness.us/' : `${location.origin}/mcp`;
     mcpEl.textContent = JSON.stringify(
-      { mcpServers: { 'verified-metal': { url: `${location.origin}/mcp` } } },
+      { mcpServers: { 'verified-metal': { url: mcpUrl } } },
       null,
       2
     );
