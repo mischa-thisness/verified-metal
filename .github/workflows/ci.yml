@@ -25,7 +25,9 @@ jobs:
       - name: Install QEMU RISC-V & LLVM objcopy
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-system-misc llvm
+          (sudo apt-get install -y -qq qemu-system-riscv || sudo apt-get install -y -qq qemu-system-misc)
+          sudo apt-get install -y -qq llvm
+          qemu-system-riscv64 --version
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
@@ -59,7 +61,7 @@ jobs:
       - name: Boot Bare-Metal Stage-0 RV64GC Firmware Live on QEMU virt (-bios none)
         run: |
           set +e
-          OUT=$(timeout 5s qemu-system-riscv64 -machine virt -bios none -nographic -kernel crates/vm-stage0/build/stage0-rv64.bin 2>&1)
+          OUT=$(timeout 3s qemu-system-riscv64 -machine virt -bios none -nographic -monitor none -serial stdio -kernel crates/vm-stage0/target/riscv64gc-unknown-none-elf/release/vm-stage0 2>&1)
           set -e
           echo "$OUT"
           echo "$OUT" | grep -q "STAGE0_LRAT_OK"

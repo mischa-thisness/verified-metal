@@ -55,7 +55,8 @@ Build the flat bare-metal RISC-V monitor (`4,120` bytes including embedded `.pcb
 
 ```bash
 npm run build:stage0
-qemu-system-riscv64 -machine virt -bios none -nographic -kernel crates/vm-stage0/build/stage0-rv64.bin
+qemu-system-riscv64 -machine virt -bios none -nographic -monitor none -serial stdio \
+  -kernel crates/vm-stage0/target/riscv64gc-unknown-none-elf/release/vm-stage0
 ```
 
 Verified serial console output (gated on every push in [`.github/workflows/ci.yml`](.github/workflows/ci.yml)):
