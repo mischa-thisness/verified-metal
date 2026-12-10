@@ -1,0 +1,16 @@
+[package]
+name = "vm-smt-wasm"
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+description = "Clean-room #![no_std] Rust QF_BV bit-blaster, CDCL SAT solver & independent LRAT/RUP proof verifier compiled to WebAssembly."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"

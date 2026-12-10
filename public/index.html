@@ -1,0 +1,509 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Verified Metal — Zero-OS Formal State-Machine Synthesis &amp; Proof Workbench</title>
+  <meta name="description" content="Collapse the 40M-line legacy OS, driver, runtime, and networking stack on existing x86_64, ARM64 (Apple Silicon &amp; Snapdragon), RV64GC, and 100G/400G NIC silicon with custom Rust Wasm SMT (metal-smt) &amp; Trace2FSM." />
+  <meta property="og:title" content="Verified Metal — Proof-Carrying Bare-Metal Synthesis Workbench" />
+  <meta property="og:description" content="Intent-to-bare-metal formal state-machine synthesis, custom Rust Wasm CDCL/LRAT SMT solver, and Trace2FSM hypervisor peripheral discovery across the top 90% of global silicon." />
+  <meta property="og:image" content="/assets/social-preview.png" />
+  <meta name="theme-color" content="#000000" />
+  <link rel="preload" href="/fonts/google-sans-code-latin.woff2" as="font" type="font/woff2" crossorigin />
+  <link rel="stylesheet" href="/app.css?v=0.2.0" />
+</head>
+<body>
+  <!-- TOP TELEMETRY CHROME BAR (physproof-live OLED precision instrument) -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <a href="#overview" class="brand" data-view-link="overview">
+        <span class="brand-led"></span>
+        <span class="brand-title">VERIFIED METAL</span>
+      </a>
+      <span class="sep">//</span>
+      <span class="brand-sub">ZERO-OS · TRACE2FSM · METAL-SMT</span>
+      <span class="hdr-pill neon-pill" id="wasm-boot-pill">BOOTING RUST WASM…</span>
+    </div>
+
+    <nav class="nav-tabs" aria-label="Workbench Views">
+      <button class="nav-tab active" data-view="overview"><span class="k">1</span> OVERVIEW</button>
+      <button class="nav-tab" data-view="smt"><span class="k">2</span> SMT LAB</button>
+      <button class="nav-tab" data-view="trace2fsm"><span class="k">3</span> TRACE2FSM</button>
+      <button class="nav-tab" data-view="hardware"><span class="k">4</span> HARDWARE 90%</button>
+      <button class="nav-tab" data-view="plans"><span class="k">5</span> BLUEPRINTS &amp; TRUST</button>
+    </nav>
+
+    <div class="topbar-right">
+      <a class="hdr-link" href="https://github.com/mischa-thisness/verified-metal" target="_blank" rel="noopener">GITHUB ↗</a>
+      <a class="hdr-link" href="/llms.txt" target="_blank" rel="noopener">LLMS.TXT</a>
+    </div>
+  </header>
+
+  <main class="stage" id="stage">
+    <!-- =================================================================== -->
+    <!-- VIEW 1: PRODUCT PAGE & STACK COLLAPSE (#overview)                   -->
+    <!-- =================================================================== -->
+    <section class="view active" id="view-overview">
+      <div class="hero-card">
+        <div class="hero-visual-wrap">
+          <img src="/assets/hero-banner.png" alt="Verified Metal — Electric Neon Silicon &amp; Proof-Carrying Bare-Metal" class="hero-img" />
+        </div>
+        <div class="hero-pitch">
+          <div class="pitch-left">
+            <div class="eyebrow"><span class="dot"></span>THE POST-OS, POST-LANGUAGE COMPUTING REVOLUTION ON SILICON YOU ALREADY OWN</div>
+            <h1>Delete the Operating System.<br/>Prove Every Cycle Down to Silicon.</h1>
+            <p class="lead">
+              Every laptop, phone, cloud server, and 400G switch on Earth burns <strong>70–90% of its cycles</strong> traversing
+              nine layers of historical software sediment—monolithic kernels, undocumented C drivers, POSIX copies, containers, and language runtimes.
+              <strong>Verified Metal</strong> fuses human or infrastructure intent directly into <strong>16–256 KB Proof-Carrying Bare-Metal (<code>.pcbm</code>)</strong>
+              native state machines verified by our clean-room Rust <strong><code>metal-smt</code></strong> (<code>QF_ABV</code> + <code>LRAT</code>) solver and guarded by a
+              permanent <strong>&lt; 2,500 LoC <code>Stage-0</code></strong> monitor.
+            </p>
+            <div class="cta-row">
+              <button class="btn btn-neon" data-jump="smt">LAUNCH LIVE SMT LAB →</button>
+              <button class="btn btn-emerald" data-jump="trace2fsm">OPEN TRACE2FSM BENCH →</button>
+              <button class="btn btn-ghost" data-jump="hardware">TOP 90% HARDWARE MATRIX</button>
+            </div>
+          </div>
+
+          <div class="kpi-strip">
+            <div class="kpi-box">
+              <div class="kpi-val neon-cyan" id="kpi-tcb">-99.99%</div>
+              <div class="kpi-lbl">TCB Collapse (40M → &lt;2.5K LoC)</div>
+            </div>
+            <div class="kpi-box">
+              <div class="kpi-val neon-emerald" id="kpi-smt-time">— µs</div>
+              <div class="kpi-lbl">Live Browser <code>smt.wasm</code> Proof</div>
+            </div>
+            <div class="kpi-box">
+              <div class="kpi-val neon-cyan" id="kpi-mutants">5 / 5</div>
+              <div class="kpi-lbl">Adversarial Mutants Killed Live</div>
+            </div>
+            <div class="kpi-box">
+              <div class="kpi-val neon-emerald" id="kpi-wasm-size">8.9 KiB</div>
+              <div class="kpi-lbl">3 <code>#![no_std]</code> Rust Wasm Cores (Br-11)</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- WHY RUST ISN'T THE END GAME -->
+      <div class="section-hdr">
+        <span class="sec-num">01</span>
+        <h2>WHY RUST ISN'T THE END GAME — WHAT WE DO DIFFERENTLY</h2>
+      </div>
+      <div class="three-col">
+        <article class="panel-card">
+          <div class="card-tag cyan">BEYOND BORROW CHECKING</div>
+          <h3>Mathematical Proof Over Every 2<sup>N</sup> Input</h3>
+          <p>
+            Rust proves memory safety outside <code>unsafe</code> blocks, yet leaves logic bugs, integer panics, MMIO/DMA driver flaws, and a 30M-line ambient OS untouched.
+            Verified Metal restricts workloads to <strong>Total Bounded State Machines</strong>—bypassing Rice's Theorem so <code>metal-smt</code> exhaustively proves every RAM, MMIO, DMA, and WCET invariant across all 2<sup>N</sup> inputs.
+          </p>
+        </article>
+        <article class="panel-card">
+          <div class="card-tag emerald">CONQUERING UNDOCUMENTED SILICON</div>
+          <h3>Hypervisor <code>Trace2FSM</code> Replaces C Drivers</h3>
+          <p>
+            CPUs converged on 3 ISAs (<code>x86_64</code>, <code>AArch64</code>, <code>RV64GC</code>); fragmentation lives in undocumented peripherals.
+            We trap vendor drivers inside thin Stage-2 / EPT hypervisors, classify every <code>W1C</code>, poll, doorbell, and DMA ring automatically, and induce verifiable Mealy <code>.hcd</code> contracts—no datasheets required.
+          </p>
+        </article>
+        <article class="panel-card">
+          <div class="card-tag zinc">ZERO AI INSIDE THE TCB</div>
+          <h3>Neural Search Outside · Deterministic <code>LRAT</code> Inside</h3>
+          <p>
+            LLMs and CEGIS superoptimizers are untrusted candidate generators. Before a single instruction runs on bare silicon, our independent
+            <strong>&lt; 500 LoC linear <code>LRAT</code> checker</strong> verifies the proof certificate in <strong>&lt; 5 ms</strong> while <code>Stage-0</code> locks Apple <code>DART</code>, ARM <code>SMMUv3</code>, or Intel <code>VT-d</code> IOMMU firewalls.
+          </p>
+        </article>
+      </div>
+
+      <!-- INTERACTIVE 9-LAYER STACK COLLAPSE -->
+      <div class="section-hdr">
+        <span class="sec-num">02</span>
+        <h2>INTERACTIVE STACK COLLAPSE · CLICK ANY LEGACY LAYER TO INSPECT ELIMINATED OVERHEAD</h2>
+      </div>
+      <div class="collapse-grid">
+        <div class="panel-card legacy-panel">
+          <div class="panel-top">
+            <span class="panel-title">Legacy COTS Stack (~40M+ LoC TCB)</span>
+            <span class="badge badge-red">8 LAYERS ELIMINATED</span>
+          </div>
+          <div class="legacy-list" id="legacy-layer-list"></div>
+          <div class="silicon-floor">01 · Existing Commercial Silicon (CPU · NIC · GPU · NVMe)</div>
+        </div>
+
+        <div class="panel-card detail-panel">
+          <div class="panel-top">
+            <span class="panel-title" id="layer-detail-title">Select a legacy layer ←</span>
+            <span class="badge badge-cyan" id="layer-detail-cycles">—</span>
+          </div>
+          <p class="detail-tax" id="layer-detail-tax"></p>
+          <p class="detail-body" id="layer-detail-body"></p>
+          <div class="vm-fused-box">
+            <div class="vm-fused-hdr">
+              <span>Fused <code>.pcbm</code> State Machine (16–256 KB)</span>
+              <span class="neon-cyan">ZERO COPIES · ZERO HEAP</span>
+            </div>
+            <p>Application logic, TLS/QUIC framing, schema-specific parsers, and <code>.hcd</code> peripheral doorbells fuse into one constant-time native machine-code loop.</p>
+          </div>
+          <div class="vm-fused-box emerald-box">
+            <div class="vm-fused-hdr">
+              <span><code>Stage-0</code> Resident Monitor (&lt; 2,500 LoC)</span>
+              <span class="neon-emerald">&lt; 5 ms LRAT + IOMMU LOCK</span>
+            </div>
+            <p>Verifies <code>LRAT</code> proof certificate prior to entry and programs hardware Stage-2 / EPT / PMP + IOMMU firewalls (<code>DART</code> / <code>SMMUv3</code> / <code>VT-d</code>).</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- TWO REAL-WORLD WALKTHROUGHS -->
+      <div class="section-hdr">
+        <span class="sec-num">03</span>
+        <h2>END-TO-END SYNTHESIS WALKTHROUGHS · INTENT TO BARE SILICON</h2>
+        <div class="seg-group">
+          <button class="seg-btn active" data-walk="consumer">CONSUMER DEVICE SURFACE</button>
+          <button class="seg-btn" data-walk="network">100G / 400G LINE-RATE NIC</button>
+        </div>
+      </div>
+      <div class="panel-card walk-card" id="walkthrough-box"></div>
+
+      <!-- CLOUDFLARE EDGE AOT WASM LIVE GATE -->
+      <div class="section-hdr">
+        <span class="sec-num">04</span>
+        <h2>LIVE CLOUDFLARE EDGE <code>edge.wasm</code> ADMISSION GATE (569 B RUST <code>#![no_std]</code>)</h2>
+      </div>
+      <div class="panel-card edge-gate-card">
+        <div class="edge-controls">
+          <div>
+            <h3>Test AOT Edge <code>.pcbm</code> Header &amp; IOMMU Firewall Validation</h3>
+            <p class="muted">Calls <code>GET /?op=validate-pcbm</code> executing compiled <code>src/edge.wasm</code> inside the Cloudflare Worker (IEEE 802.3 CRC32 + mandatory IOMMU lock gate).</p>
+          </div>
+          <div class="cta-row">
+            <button class="btn btn-emerald" id="btn-edge-valid">TEST VALID AArch64 + DART BUNDLE</button>
+            <button class="btn btn-danger" id="btn-edge-rogue">TEST ROGUE UNLOCKED-DMA BUNDLE</button>
+          </div>
+        </div>
+        <pre class="code-out" id="edge-gate-out">Click a button above to execute live AOT src/edge.wasm validation at the Worker edge…</pre>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- VIEW 2: CUSTOM METAL-SMT RUST WASM SOLVER WORKBENCH (#smt)          -->
+    <!-- =================================================================== -->
+    <section class="view" id="view-smt">
+      <div class="bench-hdr">
+        <div>
+          <div class="eyebrow"><span class="dot"></span>CUSTOM CLEAN-ROOM #![no_std] RUST → WASM SOLVER (public/smt.wasm · 6.2 KiB Br-11)</div>
+          <h2><code>metal-smt</code> · Live <code>QF_BV</code> Bit-Blaster, CDCL 1-UIP SAT Engine &amp; Independent <code>LRAT</code> Checker</h2>
+        </div>
+        <div class="cta-row">
+          <button class="btn btn-neon" id="btn-smt-run">SOLVE QF_BV + CHECK LRAT (R)</button>
+          <button class="btn btn-emerald" id="btn-smt-gate">RUN ALL 6 (5/5 MUTANT GATE)</button>
+        </div>
+      </div>
+
+      <!-- PRESET KERNELS & MUTANTS -->
+      <div class="preset-bar" id="smt-presets">
+        <button class="preset-btn active" data-preset="safe">✓ PROVED: SpatialMap .pcbm</button>
+        <button class="preset-btn" data-preset="nic">✓ PROVED: 100G ConnectX-7</button>
+        <button class="preset-btn mutant" data-preset="m1">☠ Mutant01: UncheckedPacketLen</button>
+        <button class="preset-btn mutant" data-preset="m2">☠ Mutant02: RogueMmioPoke</button>
+        <button class="preset-btn mutant" data-preset="m3">☠ Mutant03: DmaRingAlias</button>
+        <button class="preset-btn mutant" data-preset="m4">☠ Mutant04: UnboundedBackEdge</button>
+        <button class="preset-btn mutant" data-preset="m5">☠ Mutant05: CoordProjectionWrap</button>
+      </div>
+
+      <div class="bench-grid">
+        <!-- LEFT CONTROLS -->
+        <div class="panel-card">
+          <div class="panel-top">
+            <span class="panel-title">Capability Envelope &amp; Guards</span>
+            <span class="badge badge-cyan">BIT-BLASTED TO CNF</span>
+          </div>
+
+          <div class="ctrl-group">
+            <label class="toggle-row"><input type="checkbox" id="chk-clamp-pkt" checked /><span><strong>ARENA_MEMORY_BOUNDS:</strong> Clamp ingress <code>pkt_len</code> ≤ MTU</span></label>
+            <label class="toggle-row"><input type="checkbox" id="chk-mmio-ok" checked /><span><strong>CAPABILITY_MMIO_FIREWALL:</strong> Restrict MMIO writes to NIC Doorbell</span></label>
+            <label class="toggle-row"><input type="checkbox" id="chk-dma-ok" checked /><span><strong>IOMMU_DMA_RING_CONTAINMENT:</strong> Lock TX ring PA inside <code>0x8021_0000</code></span></label>
+            <label class="toggle-row"><input type="checkbox" id="chk-wcet-ok" checked /><span><strong>TOTAL_BOUNDED_WCET:</strong> Require finite ranking witness on loops</span></label>
+            <label class="toggle-row"><input type="checkbox" id="chk-fb-ok" checked /><span><strong>FRAMEBUFFER_MMIO_ISOLATION:</strong> Clamp pixel <code>(x, y)</code> inside viewport</span></label>
+          </div>
+
+          <div class="slider-group">
+            <div class="slider-row">
+              <label for="rng-arena">Static Arena Size: <strong id="lbl-arena">256 KB</strong></label>
+              <input type="range" id="rng-arena" min="32" max="256" step="16" value="256" />
+            </div>
+            <div class="slider-row">
+              <label for="rng-pkt">Max Packet Clamp: <strong id="lbl-pkt">1500 B</strong></label>
+              <input type="range" id="rng-pkt" min="256" max="4096" step="64" value="1500" />
+            </div>
+            <div class="slider-row">
+              <label for="rng-fb">Display Framebuffer: <strong id="lbl-fb">1024×1024</strong></label>
+              <input type="range" id="rng-fb" min="256" max="1024" step="256" value="1024" />
+            </div>
+            <div class="slider-row">
+              <label for="rng-wcet">WCET Cycle Ceiling: <strong id="lbl-wcet">4096 cyc</strong></label>
+              <input type="range" id="rng-wcet" min="512" max="16384" step="512" value="4096" />
+            </div>
+          </div>
+
+          <div class="mini-note">
+            Try setting <strong>Max Packet Clamp &gt; 2048 B</strong> (exceeding the 2 KB tail reserve) even with all guards checked — watch the real 16-bit ripple-carry adder in <code>smt.wasm</code> discover the exact breaking packet + offset overflow!
+          </div>
+        </div>
+
+        <!-- RIGHT LIVE SOLVER TELEMETRY & PROOF -->
+        <div class="panel-card">
+          <div class="verdict-banner" id="smt-verdict-banner">
+            <span class="verdict-badge" id="smt-verdict-badge">READY</span>
+            <span class="verdict-desc" id="smt-verdict-desc">Executing clean-room CDCL + QF_BV solver in Wasm…</span>
+            <span class="verdict-time" id="smt-solve-us">— µs</span>
+          </div>
+
+          <div class="stat-grid-6">
+            <div class="stat-cell"><span class="stat-k">QF_BV VARS</span><span class="stat-v" id="st-vars">—</span></div>
+            <div class="stat-cell"><span class="stat-k">CNF CLAUSES</span><span class="stat-v" id="st-clauses">—</span></div>
+            <div class="stat-cell"><span class="stat-k">DECISIONS</span><span class="stat-v" id="st-dec">—</span></div>
+            <div class="stat-cell"><span class="stat-k">PROPAGATIONS</span><span class="stat-v" id="st-prop">—</span></div>
+            <div class="stat-cell"><span class="stat-k">1-UIP CONFLICTS</span><span class="stat-v" id="st-confl">—</span></div>
+            <div class="stat-cell"><span class="stat-k">LRAT VERIFIED</span><span class="stat-v" id="st-lrat">—</span></div>
+          </div>
+
+          <div class="sub-panel" id="smt-cex-panel">
+            <div class="sub-hdr">PROOF CERTIFICATE / SAT COUNTEREXAMPLE WITNESS</div>
+            <pre class="code-out" id="smt-cex-out">—</pre>
+          </div>
+
+          <div class="sub-panel">
+            <div class="sub-hdr">LIVE DIMACS CNF &amp; LRAT DERIVATION STREAM (READ DIRECTLY FROM <code>smt.wasm</code> MEMORY)</div>
+            <pre class="code-out tall" id="smt-trace-out">—</pre>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel-card" id="smt-gate-summary-card" hidden>
+        <div class="panel-top">
+          <span class="panel-title">Full 6-Candidate Adversarial Mutant Gate Report</span>
+          <span class="badge badge-emerald" id="smt-gate-badge">PASS</span>
+        </div>
+        <pre class="code-out" id="smt-gate-out"></pre>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- VIEW 3: TRACE2FSM HYPERVISOR PERIPHERAL DISCOVERY (#trace2fsm)      -->
+    <!-- =================================================================== -->
+    <section class="view" id="view-trace2fsm">
+      <div class="bench-hdr">
+        <div>
+          <div class="eyebrow"><span class="dot"></span>CUSTOM #![no_std] RUST → WASM HYPERVISOR ANALYZER (public/trace.wasm · 2.1 KiB Br-11)</div>
+          <h2><code>Trace2FSM</code> · Stage-2 / EPT MMIO Capture, Register Classifier &amp; Mealy <code>.hcd</code> Synthesizer</h2>
+        </div>
+        <div class="cta-row">
+          <button class="btn btn-neon" id="btn-trace-step">STEP EVENT (SPACE)</button>
+          <button class="btn btn-emerald" id="btn-trace-play">PLAY / PAUSE</button>
+          <button class="btn btn-ghost" id="btn-trace-all">FULL TRACE</button>
+        </div>
+      </div>
+
+      <div class="preset-bar" id="trace-profiles">
+        <button class="preset-btn active" data-profile="0">Apple Silicon M4 · DCP + DART</button>
+        <button class="preset-btn" data-profile="1">NVIDIA ConnectX-7 100GbE · mlx5</button>
+        <button class="preset-btn" data-profile="2">Intel PCIe Gen5 NVMe · SQ/CQ</button>
+        <button class="preset-btn" data-profile="3">Snapdragon X Elite · MDSS + SMMUv3</button>
+        <span class="bar-spacer"></span>
+        <button class="preset-btn" data-fault="0" id="btn-fault-clean">✓ CLEAN SILICON</button>
+        <button class="preset-btn mutant" data-fault="1" id="btn-fault-barrier">☠ DROP BARRIER</button>
+        <button class="preset-btn mutant" data-fault="2" id="btn-fault-dma">☠ ROGUE DMA ALIAS</button>
+      </div>
+
+      <div class="trace-meta-strip" id="trace-meta-strip"></div>
+
+      <div class="trace-grid">
+        <!-- LEFT: LIVE CANVAS MEALY FSM + CLASSIFIED REGISTERS -->
+        <div class="panel-card">
+          <div class="panel-top">
+            <span class="panel-title">Induced Mealy Peripheral Automaton (<code>A_dev</code>)</span>
+            <span class="badge badge-emerald" id="trace-hcd-badge">HCD VALID</span>
+          </div>
+          <canvas id="fsm-canvas" class="fsm-canvas" width="760" height="270"></canvas>
+
+          <div class="sub-hdr mt-12">AUTO-CLASSIFIED MMIO REGISTERS (ZERO DATASHEETS)</div>
+          <div class="tbl-wrap">
+            <table class="data-tbl">
+              <thead>
+                <tr><th>PHYS ADDR</th><th>INFERRED CLASS</th><th>R / W</th><th>LAST VALUE</th><th>CONF</th></tr>
+              </thead>
+              <tbody id="trace-reg-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- RIGHT: INTERCEPTED .vmt TRACE STREAM + GENERATED .hcd -->
+        <div class="panel-card">
+          <div class="panel-top">
+            <span class="panel-title">Intercepted 32-Byte <code>.vmt</code> Hypervisor MMIO Stream</span>
+            <span class="badge badge-cyan" id="trace-progress-badge">16 / 16 EVENTS</span>
+          </div>
+          <div class="tbl-wrap scroll-tall">
+            <table class="data-tbl">
+              <thead>
+                <tr><th>#</th><th>TS (ns)</th><th>OP</th><th>PHYS ADDR</th><th>VALUE</th><th>FLAGS / IRQ</th></tr>
+              </thead>
+              <tbody id="trace-ev-tbody"></tbody>
+            </table>
+          </div>
+
+          <div class="sub-hdr mt-12">SYNTHESIZED HARDWARE CONTRACT DESCRIPTOR (<code>.hcd</code> → <code>metal-smt</code>)</div>
+          <pre class="code-out" id="trace-hcd-out"></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- VIEW 4: TOP 90% GLOBAL HARDWARE MATRIX (#hardware)                  -->
+    <!-- =================================================================== -->
+    <section class="view" id="view-hardware">
+      <div class="bench-hdr">
+        <div>
+          <div class="eyebrow"><span class="dot"></span>EXISTING COMMERCIAL, CONSUMER &amp; LINE-RATE SILICON COVERAGE</div>
+          <h2>Top 90% Global Hardware Target Matrix · Zero BootROM Exploits Required</h2>
+        </div>
+        <div class="search-wrap">
+          <input type="search" id="hw-search" class="search-input" placeholder="Filter silicon, IOMMU, ISA, NIC…" />
+        </div>
+      </div>
+
+      <div class="preset-bar" id="hw-filters">
+        <button class="preset-btn active" data-cat="all">ALL SILICON (12)</button>
+        <button class="preset-btn" data-cat="x86_64">x86_64 SERVERS &amp; PCs</button>
+        <button class="preset-btn" data-cat="apple">APPLE SILICON (M1–M4)</button>
+        <button class="preset-btn" data-cat="arm64">SNAPDRAGON &amp; ARM64</button>
+        <button class="preset-btn" data-cat="nic">100G / 400G NICs &amp; SWITCHES</button>
+        <button class="preset-btn" data-cat="riscv">RV64GC TWINS</button>
+      </div>
+
+      <div class="panel-card">
+        <div class="tbl-wrap">
+          <table class="data-tbl hw-tbl">
+            <thead>
+              <tr>
+                <th>SILICON FAMILY</th>
+                <th>ISA &amp; VECTOR</th>
+                <th>SHARE</th>
+                <th>OWNER BOOT ADMISSION</th>
+                <th>ISOLATION HW</th>
+                <th>MANDATORY IOMMU</th>
+                <th>IRQ ROUTER</th>
+                <th>STATUS</th>
+              </tr>
+            </thead>
+            <tbody id="hw-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="panel-card mt-14">
+        <div class="panel-top">
+          <span class="panel-title">Honest Coverage Ceiling · The Remaining ~10%</span>
+          <span class="badge badge-zinc">ZERO EXPLOIT POLICY</span>
+        </div>
+        <p class="muted">
+          Manufacturer-fused consumer BootROMs (locked iOS SecureROM, carrier-locked Android bootloaders, and sealed consoles) cryptographically deny owners custom kernel key enrollment.
+          Verified Metal targets the billions of owner-enrollable Macs (<code>bputil</code>), x86_64 PCs &amp; servers (UEFI <code>PK</code> / <code>LinuxBoot</code>), ONIE whitebox switches, unlocked ARM64 devices (<code>AVB</code>), and RISC-V systems first—while isolating closed baseband/GPU firmware strictly behind hardware IOMMUs.
+        </p>
+      </div>
+    </section>
+
+    <!-- =================================================================== -->
+    <!-- VIEW 5: BUILD PLANS & TRUST BOUNDARY (#plans)                       -->
+    <!-- =================================================================== -->
+    <section class="view" id="view-plans">
+      <div class="bench-hdr">
+        <div>
+          <div class="eyebrow"><span class="dot"></span>ENGINEERING ROADMAP, CUSTOM TOOLING PLANS &amp; EPISTEMIC TCB LEDGER</div>
+          <h2>How We Build Verified Metal · <code>Trace2FSM</code>, <code>metal-smt</code> &amp; Trust Boundary</h2>
+        </div>
+        <div class="cta-row">
+          <a class="btn btn-ghost" href="https://github.com/mischa-thisness/verified-metal/blob/main/docs/TRACE2FSM_PLAN.md" target="_blank" rel="noopener">TRACE2FSM_PLAN.md ↗</a>
+          <a class="btn btn-ghost" href="https://github.com/mischa-thisness/verified-metal/blob/main/docs/SMT_SOLVER_PLAN.md" target="_blank" rel="noopener">SMT_SOLVER_PLAN.md ↗</a>
+          <a class="btn btn-ghost" href="https://github.com/mischa-thisness/verified-metal/blob/main/TRUST.md" target="_blank" rel="noopener">TRUST.md ↗</a>
+        </div>
+      </div>
+
+      <div class="two-col">
+        <article class="panel-card">
+          <div class="panel-top">
+            <span class="panel-title">Plan A — Custom <code>Trace2FSM</code> Hypervisor Tooling</span>
+            <span class="badge badge-emerald">M1 LIVE IN trace.wasm</span>
+          </div>
+          <ol class="plan-list">
+            <li><strong>Phase 1 (`vmt-probe` Capture):</strong> 32-byte binary `.vmt` trace protocol captured via QEMU TCG/KVM plugin, ARM64 EL2 Stage-2 (`m1n1`-class), and x86_64 VMX EPT / SVM NPT traps.</li>
+            <li><strong>Phase 2 (Symbolic Classifier — Live Today):</strong> Classifies every MMIO offset into `STATUS_POLL`, `W1C_IRQ`, `DMA_RING_BASE`, `DOORBELL`, and `CONFIG_CTRL` + catches missing barriers and DMA aliasing.</li>
+            <li><strong>Phase 3 (Active Angluin L* Learner):</strong> Membership + equivalence queries against QEMU twins &amp; isolated hardware induce minimal deterministic Mealy FSMs (`A_dev`) with counterexample replay.</li>
+            <li><strong>Phase 4 (`.hcd` Contract Compiler):</strong> Freezes verified register sequences and IOMMU constraints into signed `.hcd` contracts consumed directly by `metal-smt`.</li>
+          </ol>
+        </article>
+
+        <article class="panel-card">
+          <div class="panel-top">
+            <span class="panel-title">Plan B — Custom <code>metal-smt</code> Rust/Wasm Solver</span>
+            <span class="badge badge-cyan">S1 LIVE IN smt.wasm</span>
+          </div>
+          <ol class="plan-list">
+            <li><strong>Layer 1 (CDCL SAT Core — Live Today):</strong> Clean-room `#![no_std]` Rust 1-UIP conflict learning, non-chronological backjumping, VSIDS activity, and native RUP/LRAT proof emission in `6.2 KiB` Br-11.</li>
+            <li><strong>Layer 2 (AIG Bit-Blaster — Live Today):</strong> Exact BitVector ripple-carry adders, carry-out overflow detection, unsigned comparators, and Tseitin CNF encoding.</li>
+            <li><strong>Layer 3 (Disjoint Capability Arrays `QF_ABV`):</strong> Static memory-region partitioning (`ARENA`, `MMIO`, `DMA`, `STAGE0`) + lazy Read-over-Write Ackermann lemmas + word-level interval fast-path.</li>
+            <li><strong>Layer 4 (Independent `&lt;500 LoC` LRAT Checker — Live Today):</strong> Zero-search `O(|P|)` RUP verifier inside `Stage-0` and browser Wasm—zero trust in neural search OR CDCL heuristics.</li>
+          </ol>
+        </article>
+      </div>
+
+      <div class="two-col mt-14">
+        <article class="panel-card">
+          <div class="panel-top">
+            <span class="panel-title">Explicit TCB &amp; Epistemic Separation (<code>TRUST.md</code>)</span>
+            <span class="badge badge-emerald">AI STRICTLY OUTSIDE TCB</span>
+          </div>
+          <table class="data-tbl">
+            <thead><tr><th>COMPONENT</th><th>IN TCB?</th><th>ROLE</th></tr></thead>
+            <tbody>
+              <tr><td>Intent-to-Capability LLM (`ICC`)</td><td><span class="badge badge-zinc">NO</span></td><td>Untrusted candidate spec &amp; capability generator</td></tr>
+              <tr><td>CEGIS Neural Superoptimizer</td><td><span class="badge badge-zinc">NO</span></td><td>Untrusted native instruction search oracle</td></tr>
+              <tr><td>`Trace2FSM` Automaton Learner</td><td><span class="badge badge-zinc">NO</span></td><td>Validated against live hardware conformance replay</td></tr>
+              <tr><td>Independent `&lt;500 LoC` LRAT Kernel</td><td><span class="badge badge-emerald">YES</span></td><td>Linear-time proof checker verifying empty clause □</td></tr>
+              <tr><td>`Stage-0` Monitor + Silicon IOMMU</td><td><span class="badge badge-emerald">YES</span></td><td>&lt;2,500 LoC admission &amp; DART/SMMUv3/VT-d lock</td></tr>
+            </tbody>
+          </table>
+        </article>
+
+        <article class="panel-card">
+          <div class="panel-top">
+            <span class="panel-title">Connect Any AI Agent · Remote Read-Only MCP</span>
+            <span class="badge badge-cyan">POST /mcp · OPEN CORS</span>
+          </div>
+          <p class="muted">Zero auth, strictly read-only Streamable HTTP MCP server built directly into the Cloudflare Worker alongside `Accept: text/markdown` and `/llms.txt` content negotiation:</p>
+          <pre class="code-out" id="mcp-snippet">{
+  "mcpServers": {
+    "verified-metal": {
+      "url": "https://verified-metal.<your-subdomain>.workers.dev/mcp"
+    }
+  }
+}</pre>
+          <div class="mini-note">Exposes 5 read-only tools: <code>vm_overview</code>, <code>vm_hardware_matrix</code>, <code>vm_smt_spec</code>, <code>vm_trace2fsm_plan</code>, <code>vm_trust_boundary</code>.</div>
+        </article>
+      </div>
+    </section>
+  </main>
+
+  <footer class="ftr">
+    <span>VERIFIED METAL v0.2.0 · PURE #000000 OLED · ZERO FRAMEWORKS · 3 RUST #![no_std] WASM CORES</span>
+    <span class="ftr-keys">KEYS: [1–5] VIEWS · [R] SOLVE SMT · [SPACE] STEP TRACE2FSM · MIT LICENSE</span>
+  </footer>
+
+  <script type="module" src="/app.js?v=0.2.0"></script>
+</body>
+</html>

@@ -1,0 +1,27 @@
+{
+  "name": "verified-metal",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "Zero-OS formal state-machine synthesis observatory & Rust #![no_std] Wasm workbench (metal-smt CDCL/LRAT + Trace2FSM + Cloudflare Workers Edge).",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/mischa-thisness/verified-metal.git"
+  },
+  "scripts": {
+    "build:wasm": "node scripts/build_wasm.mjs",
+    "test:rust": "cargo test --manifest-path crates/vm-smt-wasm/Cargo.toml && cargo test --manifest-path crates/vm-trace-wasm/Cargo.toml && cargo test --manifest-path crates/vm-edge-wasm/Cargo.toml",
+    "test:wasm": "node --test tests/*.test.mjs",
+    "test:py": "python scripts/verify_pcbm_demo.py --self-test",
+    "check": "tsc --noEmit",
+    "verify": "npm run test:rust && npm run build:wasm && npm run check && npm run test:wasm && npm run test:py",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20260401.0",
+    "typescript": "^5.8.3",
+    "wrangler": "^4.14.0"
+  }
+}

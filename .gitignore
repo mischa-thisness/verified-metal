@@ -1,3 +1,11 @@
+# Node & Wrangler
+node_modules/
+.wrangler/
+
+# Rust build artifacts (keep compiled public/*.wasm & src/edge.wasm tracked or reproducible)
+crates/*/target/
+/target/
+
 # Python & verification artifacts
 __pycache__/
 *.py[cod]
@@ -8,8 +16,7 @@ venv/
 docs/assets/chip-render-raw*
 docs/assets/_tmp_*
 
-# Rust / QEMU / build scratch
-/target/
+# QEMU / scratch
 *.elf.tmp
 *.qcow2
 

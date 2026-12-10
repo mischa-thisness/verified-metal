@@ -1,0 +1,14 @@
+{
+  "public/smt.wasm": {
+    "raw": 26981,
+    "br11": 6511
+  },
+  "public/trace.wasm": {
+    "raw": 5458,
+    "br11": 2118
+  },
+  "src/edge.wasm": {
+    "raw": 569,
+    "br11": 450
+  }
+}

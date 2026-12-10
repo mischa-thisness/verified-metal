@@ -1,0 +1,16 @@
+[package]
+name = "vm-edge-wasm"
+version = "0.2.0"
+edition = "2024"
+license = "MIT"
+description = "Clean-room #![no_std] Rust Cloudflare Worker Edge Wasm core for .pcbm bundle validation & IEEE CRC32."
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "symbols"
