@@ -1,0 +1,18 @@
+# Python & verification artifacts
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Intermediate raw asset renders
+docs/assets/chip-render-raw*
+docs/assets/_tmp_*
+
+# Rust / QEMU / build scratch
+/target/
+*.elf.tmp
+*.qcow2
+
+# OS metadata
+.DS_Store
+Thumbs.db

@@ -1,0 +1,43 @@
+name: CI — Verified Metal Proof & Mutant Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  verify-pcbm:
+    name: QF_ABV Symbolic Verifier & 5/5 Mutant Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Z3 SMT Solver
+        run: python -m pip install --upgrade pip z3-solver
+
+      - name: Run Zero-Dependency Builtin Symbolic BV Gate
+        run: python scripts/verify_pcbm_demo.py --self-test --builtin-only
+
+      - name: Run Z3 QF_BV Symbolic Refutation & Parity Gate
+        run: python scripts/verify_pcbm_demo.py --self-test
+
+      - name: Check Required Assets & Documentation Surface
+        run: |
+          test -f README.md
+          test -f TRUST.md
+          test -f CHANGELOG.md
+          test -f docs/ARCHITECTURE.md
+          test -f docs/assets/hero-banner.png
+          test -f docs/assets/architecture.png
+          test -f docs/assets/stack-collapse.png
+          test -f docs/assets/social-preview.png
