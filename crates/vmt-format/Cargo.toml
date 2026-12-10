@@ -1,0 +1,11 @@
+[package]
+name = "vmt-format"
+version = "0.3.0"
+edition = "2024"
+license = "MIT"
+description = "Clean-room #![no_std] canonical binary .vmt v1 hypervisor trace codec and .hcd hardware contract / QF_ABV SMT-LIB2 exporter."
+
+[features]
+default = ["std"]
+std = ["alloc"]
+alloc = []

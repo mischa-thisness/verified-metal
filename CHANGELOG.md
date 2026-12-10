@@ -5,19 +5,28 @@ All notable changes to **Verified Metal** (`mischa-thisness/verified-metal`) wil
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-09
+
+### Added
+- **Independent `#![no_std]` LRAT Proof Kernel (`crates/stage0-lrat-check/`):** Clean-room `392`-LoC `#![no_std]` `#![forbid(unsafe_code)]` zero-heap linear-time $O(|P|)$ slice + binary `LRAT` verifier (`Add` + `Delete`) compiling across host, `riscv64gc-unknown-none-elf`, and `wasm32-unknown-unknown` (`10/10` soundness & adversarial tamper tests).
+- **General-Purpose `QF_ABV` SMT Solver (`crates/metal-smt/`):** Clean-room structurally hash-consed AIG, arbitrary `1..=64`-bit `QF_BV` (incl. Wallace 3:2 multiply), true `2WL` + 1-UIP + clause minimization + VSIDS binary heap + Luby CDCL SAT engine emitting exact binary `LRAT` proofs (`Add` + `Delete`), and lazy CEGAR disjoint Array theory (`12/12` tests in `0.41s`).
+- **Real `RV64IM` Lifter, `.pcbm` Format & Bare-Metal `Stage-0` Monitor (`crates/vm-pcbm-format/`, `crates/vm-isa-rv64/`, `crates/vm-stage0/`, `scripts/build_stage0.mjs`):**
+  - Canonical 72-byte `.pcbm` v1 binary codec (`7/7` tests).
+  - Real 32-bit `RV64IM` + Zicsr decoder/encoder, cycle-accurate 8-entry locked NAPOT PMP emulator, and static CFG/WCET + 64-bit interval/provenance machine-code verifier rejecting **5/5 real binary machine-code mutants** (`12/12` tests).
+  - Real bare-metal `riscv64gc-unknown-none-elf` `Stage-0` firmware (`4,120` bytes flat binary `stage0-rv64.bin`) running live `stage0-lrat-check` in M-mode (`STAGE0_LRAT_OK`), locking NAPOT PMP, scrubbing 29 GPRs, dropping to U-mode (`VM_PCBM_OK`), and booting live on `qemu-system-riscv64 -machine virt -bios none` in CI.
+- **Real `Trace2FSM` Binary `.vmt` Codec, Active Angluin $L^*$ Learner & Importers (`crates/vmt-format/`, `crates/vm-trace-learn/`, `tools/vmt-qemu-capture/`):**
+  - 32-byte `.vmt` v1 codec with byte-for-byte Python↔Rust IEEE CRC32 parity + `.hcd` TOML/JSON/`QF_ABV` SMT-LIB2 exporter (`4/4` tests).
+  - Active Angluin $L^*$ + Rivest-Schapire suffix splitting + Chow W-Method equivalence oracle learning exact minimal FSMs for `VirtioNet` (`7` states), `NvmeQueue` (`8` states), and `AppleDcpDart` (`8` states) with `0` mismatches across `4,500` random traces (`6/6` tests), plus real QEMU & Asahi `m1n1` hypervisor trace log importers.
+- **Full-Stack Cross-Track Integration (`crates/vm-integration/`):** Connects raw RV64IM binary lifting → `metal-smt` 64-bit `QF_BV` + binary `LRAT` → `.pcbm` → `stage0-lrat-check` → locked-PMP execution, plus $L^*$-learned `.hcd` IOMMU contract verification inside `metal-smt` (`4/4` tests).
+
 ## [0.2.0] - 2026-12-09
 
 ### Added
-- **Three Clean-Room `#![no_std]` Rust → WebAssembly (`+simd128`) Cores (`8.9 KiB` Brotli-11 total):**
-  - `crates/vm-smt-wasm/` (`public/smt.wasm`, `26,981 B` raw / `6,511 B` Br-11): Real `QF_BV` Bit-Blaster + CDCL 1-UIP SAT solver + independent linear-time `LRAT`/RUP proof verifier proving safe `.pcbm` bounds `UNSAT` and killing 5/5 adversarial mutants + dynamic overflows in `< 1 ms`.
-  - `crates/vm-trace-wasm/` (`public/trace.wasm`, `5,458 B` raw / `2,118 B` Br-11): 32-byte `.vmt` hypervisor MMIO/DMA trace classifier (`W1C_IRQ`, `STATUS_POLL`, `DOORBELL`, `DMA_RING_BASE`, `CONFIG_CTRL`) + Mealy FSM inductor across Apple Silicon M4 `DCP`+`DART`, NVIDIA ConnectX-7 100GbE `mlx5`, Intel PCIe Gen5 `NVMe`, and Snapdragon X Elite `MDSS`+`SMMUv3`.
-  - `crates/vm-edge-wasm/` (`src/edge.wasm`, `569 B` raw / `450 B` Br-11): AOT Cloudflare Worker `.pcbm` v1 header validator, IEEE 802.3 CRC32 checker, and mandatory DMA-requires-IOMMU-lock admission gate.
-- **Zero-Framework `#000000` OLED-Neon Product Page & 5-View Proof Workbench (`public/`, `src/worker.ts`, `wrangler.jsonc`):** Built on the exact `physproof-live` single-URL Cloudflare Workers architecture (strict no-`unsafe-inline` CSP, `103 Early Hints`, `Accept: text/markdown`/`json` content negotiation, `/llms.txt`, `/.well-known/agent.json`, and strictly read-only Remote MCP on `POST /mcp`).
-- **Custom Engineering Plans & Global Hardware Matrix:** Added [`docs/TRACE2FSM_PLAN.md`](docs/TRACE2FSM_PLAN.md), [`docs/SMT_SOLVER_PLAN.md`](docs/SMT_SOLVER_PLAN.md), and [`docs/HARDWARE_90PCT.md`](docs/HARDWARE_90PCT.md) covering >90% of global consumer, cloud server, and 100G/400G networking silicon.
-- **WebGL2 Raymarched 3D Neon-Glass Hero & Live Workbench Showcases (`docs/assets/`):** Replaced wireframe hero with a 2x-supersampled WebGL2 raymarched electric-cyan & emerald plasma-tube + smoked-obsidian silicon sculpture (`hero-banner.png`, `social-preview.png`) plus real live captures (`showcase-overview.png`, `showcase-workbench.png`).
-- **Automated Wasm Core & Rust CI Gate (`tests/wasm_cores.test.mjs`, `.github/workflows/ci.yml`):** Full CI verification across Rust unit tests, `wasm32-unknown-unknown` builds, TypeScript Worker typechecking, Node.js Wasm execution tests, and Python Z3/builtin symbolic mutant tests.
+- Three clean-room `#![no_std]` Rust → WebAssembly (`+simd128`) cores (`vm-smt-wasm`, `vm-trace-wasm`, `vm-edge-wasm`, `8.9 KiB` Brotli-11 total) powering the companion single-URL Cloudflare Workers workbench (`https://metal.thisness.us/`) and read-only Remote MCP (`https://mcp.metal.thisness.us/`).
+- Engineering build plans (`docs/TRACE2FSM_PLAN.md`, `docs/SMT_SOLVER_PLAN.md`) and Top-90% Global Hardware Target Matrix (`docs/HARDWARE_90PCT.md`).
+- WebGL2 raymarched 2x-supersampled OLED-Neon hero & architecture visuals (`scripts/render_assets.py`).
 
 ## [0.1.0] - 2026-12-09
 
 ### Added
-- Initial Verified Metal architectural manifesto (`README.md`, `docs/ARCHITECTURE.md`), hardware & epistemic trust ledger (`TRUST.md`), reference Python `QF_BV` symbolic verifier & 5/5 mutant gate (`scripts/verify_pcbm_demo.py`), and initial `#000000` OLED visual suite.
+- Initial Verified Metal architectural manifesto (`README.md`, `docs/ARCHITECTURE.md`), hardware & epistemic trust ledger (`TRUST.md`), and reference Python `QF_BV` symbolic verifier & 5/5 mutant gate (`scripts/verify_pcbm_demo.py`).

@@ -1,46 +1,71 @@
 <!-- oled-neon:hero:start -->
 <p align="center">
-  <img src="docs/assets/hero-banner.png" alt="Verified Metal — Intent-to-Bare-Metal Formal State-Machine Synthesis, Custom Rust Wasm SMT & Trace2FSM" width="100%" />
+  <img src="docs/assets/hero-banner.png" alt="Verified Metal — Intent-to-Bare-Metal Formal State-Machine Synthesis, Custom QF_ABV SMT & Trace2FSM" width="100%" />
 </p>
 <!-- oled-neon:hero:end -->
 
 <p align="center">
-  <a href="https://metal.thisness.us/"><img src="https://img.shields.io/badge/LIVE_WORKBENCH-metal.thisness.us-00FF9D?style=for-the-badge&logo=cloudflare&logoColor=white&labelColor=141418" alt="Live Workbench metal.thisness.us" /></a>
-  <a href="https://mcp.metal.thisness.us/"><img src="https://img.shields.io/badge/REMOTE_MCP-mcp.metal.thisness.us-00F0FF?style=for-the-badge&labelColor=141418" alt="Remote MCP mcp.metal.thisness.us" /></a>
-  <a href="https://github.com/mischa-thisness/verified-metal/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/mischa-thisness/verified-metal/ci.yml?branch=main&style=for-the-badge&label=CI_RUST_WASM_%26_SMT&labelColor=141418" alt="CI Proof & Mutant Gate" /></a>
-  <a href="scripts/build_wasm.mjs"><img src="https://img.shields.io/badge/RUST_no__std-3_CORES_%C2%B7_8.9_KiB_Br11-F97316?style=for-the-badge&logo=rust&logoColor=white&labelColor=141418" alt="3 Rust Cores 8.9 KiB" /></a>
-  <a href="docs/HARDWARE_90PCT.md"><img src="https://img.shields.io/badge/SILICON-TOP_90%25_GLOBAL-00F0FF?style=for-the-badge&labelColor=141418" alt="Top 90% Global Hardware" /></a>
+  <a href="https://github.com/mischa-thisness/verified-metal/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/mischa-thisness/verified-metal/ci.yml?branch=main&style=for-the-badge&label=CI_10_CRATES_%26_QEMU_BOOT&labelColor=141418" alt="CI 10 Crates & QEMU Boot" /></a>
+  <a href="crates/vm-stage0/"><img src="https://img.shields.io/badge/STAGE--0_RV64GC-4%2C120_B_%C2%B7_LIVE_LRAT-00FF9D?style=for-the-badge&labelColor=141418" alt="Stage-0 RV64GC 4,120 B Live LRAT" /></a>
+  <a href="crates/metal-smt/"><img src="https://img.shields.io/badge/METAL--SMT-QF__ABV_%2B_2WL_%2B_LRAT-00F0FF?style=for-the-badge&labelColor=141418" alt="metal-smt QF_ABV + 2WL + LRAT" /></a>
+  <a href="crates/vm-trace-learn/"><img src="https://img.shields.io/badge/TRACE2FSM-ACTIVE_L*_%2B_m1n1_%2B_QEMU-F97316?style=for-the-badge&labelColor=141418" alt="Trace2FSM Active L* + m1n1 + QEMU" /></a>
+  <a href="https://metal.thisness.us/"><img src="https://img.shields.io/badge/WORKBENCH-metal.thisness.us-00FF9D?style=for-the-badge&logo=cloudflare&logoColor=white&labelColor=141418" alt="Live Workbench" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/LICENSE-MIT-71717A?style=for-the-badge&labelColor=141418" alt="MIT License" /></a>
 </p>
 
 > **Collapsing the 40-million-line operating system, driver, runtime, and networking stack on existing commercial and consumer hardware.**
 >
-> **Verified Metal** compiles high-level human or infrastructure intent directly into **16–256 KB single-pass, zero-OS, mathematically verified bare-metal state machines (`.pcbm` — Proof-Carrying Bare-Metal bundles)**. Combining automated hypervisor MMIO/DMA trace learning (**`Trace2FSM`**), decidable **Total Bounded `VM-IR`**, our clean-room `#![no_std]` Rust **`metal-smt`** (`QF_ABV` Bit-Blaster + CDCL 1-UIP SAT engine + independent linear `LRAT` verifier), and a **`< 2,500`-LoC `Stage-0` monitor**, Verified Metal targets the **top 90%+ of existing silicon**: Intel/AMD `x86_64`, Apple Silicon (`M1`–`M4`), Qualcomm Snapdragon & `ARM64` cloud/edge, 100G/400G line-rate NICs (`ConnectX` / `E810` / `ONIE`), and `RV64GC`.
+> **Verified Metal** compiles high-level intent directly into **single-pass, zero-OS, mathematically verified bare-metal state machines (`.pcbm` — Proof-Carrying Bare-Metal bundles)** backed by **10 clean-room, zero-external-dependency Rust crates**: a **`392`-LoC `#![no_std]` `#![forbid(unsafe_code)]` linear-time `LRAT` proof verifier (`stage0-lrat-check`)**, a full programmable **`QF_ABV` + `2WL` CDCL SMT solver (`metal-smt`)**, a **real 32-bit `RV64IM` machine-code lifter + locked-PMP emulator (`vm-isa-rv64`)**, a **`4,120`-byte bare-metal `riscv64gc-unknown-none-elf` `Stage-0` monitor (`vm-stage0`)**, and a real **Active Angluin $L^*$ + Rivest-Schapire + QEMU/`m1n1` peripheral learner (`vm-trace-learn`)**.
 >
-> *Companion interactive browser workbench (`smt.wasm` & `trace.wasm`) & read-only Remote MCP run live at [`metal.thisness.us`](https://metal.thisness.us/) and [`mcp.metal.thisness.us`](https://mcp.metal.thisness.us/).*
+> *Ancillary browser workbench (`smt.wasm` & `trace.wasm`) & read-only Remote MCP run live at [`metal.thisness.us`](https://metal.thisness.us/) and [`mcp.metal.thisness.us`](https://mcp.metal.thisness.us/).*
 
 <p align="center">
-  <a href="#core-rust-no_std-engines">Core Engines</a> ·
+  <a href="#ten-clean-room-rust-crates-zero-external-dependencies">10 Rust Crates</a> ·
   <a href="#the-stack-collapse">Stack Collapse</a> ·
   <a href="#architecture--verification-signal-flow">Architecture</a> ·
-  <a href="#custom-tooling-blueprints-trace2fsm--metal-smt">Tooling Plans</a> ·
+  <a href="#bare-metal-stage-0-boot-qemu-virt">Stage-0 Bare-Metal Boot</a> ·
   <a href="#top-90-global-hardware-matrix">Top 90% Silicon</a> ·
   <a href="#honest-trust-boundary">Trust Boundary</a> ·
-  <a href="#build--verify">Build &amp; Verify</a> ·
-  <a href="#repository-structure">Layout</a>
+  <a href="#build--verify">Build &amp; Verify</a>
 </p>
 
 ---
 
-## Core Rust `#![no_std]` Engines
+## Ten Clean-Room Rust Crates (Zero External Dependencies)
 
-All core verification, trace classification, and admission logic is written in zero-heap `#![no_std]` Rust (tested natively via `cargo test` and compiled to `wasm32-unknown-unknown` with `+simd128,+bulk-memory,+nontrapping-fptoint,+sign-ext` + Binaryen `wasm-opt`, totaling **`8.9 KiB` Brotli-11**):
+Every solver, proof checker, binary format, ISA lifter, active $L^*$ learner, and bare-metal monitor in this repository is built **clean-room in pure Rust with zero third-party Cargo crates**:
 
-| Crate | Output Binary | Size (`Raw` / `Brotli-11`) | Engineering Role |
-| :--- | :--- | :---: | :--- |
-| [`crates/vm-smt-wasm/`](crates/vm-smt-wasm/) | `public/smt.wasm` | **`26,981 B` / `6,511 B`** (`-89.1%`) | Clean-room **`metal-smt`**: `QF_BV` Bit-Blaster (16-bit ripple-carry adders, carry-out overflow, unsigned comparators, ITE clamps) + **CDCL 1-UIP SAT solver** (non-chronological backjump, VSIDS, RUP proof recording) + **independent linear `LRAT`/RUP proof verifier** (`1,323` vars / `3,524` clauses solved in `< 1 ms`, killing 5/5 adversarial mutants + dynamic overflows). |
-| [`crates/vm-trace-wasm/`](crates/vm-trace-wasm/) | `public/trace.wasm` | **`5,458 B` / `2,118 B`** (`-34.4%`) | Clean-room **`Trace2FSM`** binary 32-byte `.vmt` hypervisor MMIO/DMA classifier (`W1C_IRQ`, `STATUS_POLL`, `DOORBELL`, `DMA_RING_BASE`, `CONFIG_CTRL`) + deterministic Mealy FSM inductor (`RESET → INIT → IOMMU_LOCK → ARMED → IO_ACTIVE ↔ IRQ_ACK`) trapping missing barriers and Stage-0 DMA aliases. |
-| [`crates/vm-edge-wasm/`](crates/vm-edge-wasm/) | `src/edge.wasm` | **`569 B` / `450 B`** (`-10.0%`) | AOT `.pcbm` v1 header validator, nibble-LUT **IEEE 802.3 CRC32**, and mandatory **DMA-requires-IOMMU-lock** hardware admission gate. |
+| Track | Crate | Target / Mode | Engineering Role & Verified Metrics |
+| :---: | :--- | :--- | :--- |
+| **Core TCB** | [`crates/stage0-lrat-check/`](crates/stage0-lrat-check/) | `#![no_std]` · `#![forbid(unsafe_code)]` · Host / `RV64GC` / `Wasm` | **`392` code LoC** zero-heap linear-time $O(\|P\|)$ hint-directed slice & binary `LRAT` proof verifier (`Add` + `Delete`, strict RUP + `□` derivation, `10/10` soundness & tamper tests). |
+| **Track 2** | [`crates/metal-smt/`](crates/metal-smt/) | `std` + `stage0-lrat-check` | Programmable **`QF_ABV` SMT solver**: hash-consed AIG, arbitrary `1..=64`-bit `QF_BV` (incl. Wallace 3:2 multiply), true **`2WL` + 1-UIP + VSIDS + Luby CDCL** with native binary `LRAT` emission (`Add` + `Delete`), and lazy CEGAR disjoint Array theory (`12/12` tests in `0.41s`; 64-bit RAM/MMIO/IOMMU proofs in `0.28–2.25 ms`). |
+| **Track 1** | [`crates/vm-pcbm-format/`](crates/vm-pcbm-format/) | `#![no_std]` · Host / `RV64GC` | Canonical 72-byte little-endian `.pcbm` v1 wire format (`PCBM`, ISA, capability flags, mandatory `CAP_IOMMU_LOCKED` on DMA, non-overlapping Arena/MMIO windows, dual IEEE 802.3 CRC32s; `7/7` tests). |
+| **Track 1** | [`crates/vm-isa-rv64/`](crates/vm-isa-rv64/) | `#![no_std]` core + `std` | Real 32-bit `RV64IM` + Zicsr decoder/encoder, cycle-accurate **8-entry locked NAPOT PMP (`L=1`, `W^X`)** emulator, and static CFG/WCET + 64-bit interval/provenance machine-code verifier killing **5/5 real binary machine-code mutants** (`12/12` tests). |
+| **Track 1** | [`crates/vm-stage0/`](crates/vm-stage0/) | `#![no_std]` `riscv64gc-unknown-none-elf` | Real bare-metal **`4,120`-byte** (`4.02 KiB`) M-mode firmware monitor: parses `.pcbm`, runs **`stage0-lrat-check`** live in M-mode (`STAGE0_LRAT_OK`), programs locked NAPOT PMP, scrubs 29 GPRs, drops via `mret` into U-mode `.pcbm` (`VM_PCBM_OK`), and traps completion `ECALL` (`PCBM_HALT_OK`). |
+| **Track 3** | [`crates/vmt-format/`](crates/vmt-format/) | `#![no_std]` · Host / `Wasm` | Canonical 32-byte `.vmt` v1 hypervisor MMIO/DMA trace binary codec (byte-for-byte CRC32 parity with Python `tools/vmt-qemu-capture/`) + `.hcd` Hardware Contract Descriptor TOML/JSON/`QF_ABV` SMT-LIB2 exporter (`4/4` tests). |
+| **Track 3** | [`crates/vm-trace-learn/`](crates/vm-trace-learn/) | `std` + `vmt-format` | Real **Active Angluin $L^*$ Mealy learner** (prefix/suffix observation table + Rivest-Schapire $O(\log k)$ suffix split + Chow W-Method equivalence oracle) + **QEMU & Asahi `m1n1` trace importers** — learns exact minimal FSMs for `VirtioNet` (`7` states), `NvmeQueue` (`8` states), and `AppleDcpDart` (`8` states), verified with `0` mismatches across `4,500` random traces / `79,441` steps (`6/6` tests). |
+| **Bridge** | [`crates/vm-integration/`](crates/vm-integration/) | Full-Stack Cross-Track | Wires all 3 tracks end-to-end: lifts real RV64IM binary obligations into `metal-smt` 64-bit `QF_BV` + binary `LRAT` → packs `.pcbm` → verifies via `stage0-lrat-check` → boots on locked-PMP RV64IM (`VM_PCBM_OK`) + proves $L^*$-learned `.hcd` IOMMU contracts in `metal-smt` (`4/4` tests in `0.01s`). |
+| **Wasm (×3)** | `vm-smt-wasm` · `vm-trace-wasm` · `vm-edge-wasm` | `#![no_std]` `wasm32-unknown-unknown` (`+simd128`) | Ancillary browser & Cloudflare Edge Wasm cores (`6,511 B` + `2,118 B` + `450 B` = **`8.9 KiB` Brotli-11**) powering [`metal.thisness.us`](https://metal.thisness.us/). |
+
+---
+
+## Bare-Metal `Stage-0` Boot (`QEMU virt`)
+
+Build the flat bare-metal RISC-V monitor (`4,120` bytes including embedded `.pcbm` payload and live `stage0-lrat-check` kernel) and boot it directly from reset vector `0x8000_0000` with zero BIOS and zero OS:
+
+```bash
+npm run build:stage0
+qemu-system-riscv64 -machine virt -bios none -nographic -kernel crates/vm-stage0/build/stage0-rv64.bin
+```
+
+Verified serial console output (gated on every push in [`.github/workflows/ci.yml`](.github/workflows/ci.yml)):
+
+```text
+STAGE0_LRAT_OK
+STAGE0_VERIFIED_BOOT
+VM_PCBM_OK
+PCBM_HALT_OK
+```
 
 ---
 
@@ -52,12 +77,11 @@ All core verification, trace classification, and admission logic is written in z
 
 | Metric | Legacy COTS OS + Container + Runtime Stack | Verified Metal (`.pcbm` + `Stage-0` Monitor) |
 | :--- | :--- | :--- |
-| **Trusted Computing Base (TCB)** | `~35M – 50M+` LoC (Kernel, drivers, UEFI runtime, libc, TLS, VM) | **`< 2,500` LoC** (`Stage-0` `< 500` LoC `LRAT` checker + IOMMU/MMU programmer) |
-| **Artifact Footprint** | `250 MB – 8 GB` container / app bundle | **`16 KB – 256 KB`** native `.pcbm` (machine code + capability table + `LRAT` proof) |
+| **Trusted Computing Base (TCB)** | `~35M – 50M+` LoC (Kernel, drivers, UEFI runtime, libc, TLS, VM) | **`< 2,500` LoC** (`392`-LoC `stage0-lrat-check` + `330`-LoC `vm-stage0` monitor) |
+| **Artifact Footprint** | `250 MB – 8 GB` container / app bundle | **`4.1 KB`** bare-metal `Stage-0` · **`16–256 KB`** `.pcbm` bundles |
 | **Memory Model** | Dynamic heap (`malloc`/`free`/GC), page-fault churn | **Zero dynamic heap** (statically partitioned, non-aliasing fixed arenas) |
 | **Network / I/O Data Path** | IRQ → `sk_buff` → Netfilter → Socket copy → Syscall → User copy | **Zero-copy direct DMA ring** (NIC/NVMe/Display ring ↔ fused state machine) |
-| **Isolation Mechanism** | Runtime POSIX UIDs, seccomp, heavy guest VM page tables | **Pre-execution `QF_ABV` `UNSAT` proof + `LRAT`** + hardware IOMMU/Stage-2 locks |
-| **Cold Boot / Workload Swap** | Seconds to minutes | **`< 5 ms`** linear-time `LRAT` check + bare-metal core jump |
+| **Isolation Mechanism** | Runtime POSIX UIDs, seccomp, heavy guest VM page tables | **Pre-execution `QF_ABV` `UNSAT` proof + `LRAT`** + hardware IOMMU/PMP/Stage-2 locks |
 
 ---
 
@@ -69,31 +93,17 @@ All core verification, trace classification, and admission logic is written in z
 </p>
 <!-- oled-neon:arch:end -->
 
-Full formal state-machine semantics ($\mathcal{M} = (S, I, O, s_0, \delta, \mathcal{C})$), total bounded decidability (bypassing Rice's Theorem), and `.pcbm` wire format live in [**`docs/ARCHITECTURE.md`**](docs/ARCHITECTURE.md).
-
----
-
-## Custom Tooling Blueprints: `Trace2FSM` & `metal-smt`
-
-We are building **both core foundational engines from scratch inside this repository**:
-
-### 1. Custom Hypervisor Trace Learning Plan — [**`docs/TRACE2FSM_PLAN.md`**](docs/TRACE2FSM_PLAN.md)
-* **Phase 1 (`vmt-probe` Capture):** Uniform 32-byte `.vmt` binary trace stream captured across `QEMU` TCG/KVM plugins, Apple Silicon `EL2` Stage-2 (`m1n1`-class), and `x86_64` `VMX` EPT / `SVM` NPT hypervisor traps—mirroring `Apple DART`, `ARM SMMUv3`, and `Intel VT-d` / `AMD-Vi` PTE updates alongside MMIO reads/writes.
-* **Phase 2 (Symbolic Classifier — Implemented in `crates/vm-trace-wasm/`):** Automatically tags `STATUS_POLL`, `W1C_IRQ`, `DMA_RING_BASE`, `DOORBELL`, and `CONFIG_CTRL` registers with zero datasheets and enforces barrier & IOMMU invariants.
-* **Phase 3 (Active Angluin $L^*$ Learner):** Uses observation tables + differential equivalence oracles against QEMU twins and isolated test silicon to induce minimal deterministic Mealy FSMs $\mathcal{A}_{\text{dev}}$.
-* **Phase 4 (`.hcd` Contract Compiler):** Emits signed Hardware Contract Descriptors feeding pre/post-conditions directly into `metal-smt`.
-
-### 2. Custom `QF_ABV` SMT Solver Plan — [**`docs/SMT_SOLVER_PLAN.md`**](docs/SMT_SOLVER_PLAN.md)
-* **Layer 1 (`#![no_std]` CDCL SAT Core — Implemented in `crates/vm-smt-wasm/`):** Zero-heap 1-UIP conflict learning, non-chronological backjumping, VSIDS activity, and native RUP/`LRAT` proof emission in `6.5 KB` Brotli-11.
-* **Layer 2 (AIG Bit-Blaster — Implemented in `crates/vm-smt-wasm/`):** Exact BitVector adders, carry-out overflow wires, unsigned comparators, ITE clamps, and Tseitin CNF encoding.
-* **Layer 3 (Disjoint Capability Arrays `QF_ABV`):** Exploits `.pcbm` static memory-region disjointness (`STAGE0`, `ARENA`, `RX_RING`, `TX_RING`, `MMIO`) with word-level interval/known-bits fast-paths and lazy Read-over-Write lemmas.
-* **Layer 4 (Independent `< 500` LoC `LRAT` Checker — Implemented in `crates/vm-smt-wasm/`):** Zero-search $O(|P|)$ linear RUP verifier running in `Stage-0`—ensuring zero trust in neural synthesis **or** CDCL search heuristics.
+Detailed specifications live in:
+* [**`docs/ARCHITECTURE.md`**](docs/ARCHITECTURE.md) — Total bounded $\mathcal{M} = (S, I, O, s_0, \delta, \mathcal{C})$ execution semantics & `.pcbm` format.
+* [**`docs/SMT_SOLVER_PLAN.md`**](docs/SMT_SOLVER_PLAN.md) — Clean-room `metal-smt` (`QF_ABV` + `2WL` CDCL + `LRAT`) architecture.
+* [**`docs/TRACE2FSM_PLAN.md`**](docs/TRACE2FSM_PLAN.md) — Automated hypervisor MMIO/DMA trace capture & Active $L^*$ learning plan.
+* [**`docs/HARDWARE_90PCT.md`**](docs/HARDWARE_90PCT.md) — Segment-by-segment Top-90% global silicon coverage matrix.
 
 ---
 
 ## Top 90% Global Hardware Matrix
 
-Detailed segment-by-segment breakdown in [**`docs/HARDWARE_90PCT.md`**](docs/HARDWARE_90PCT.md) — covering >90% of global consumer, cloud server, and internet forwarding silicon **with zero BootROM exploits**:
+Verified Metal targets silicon that powers on today using **owner-authorized boot chains (zero BootROM exploits)** — full breakdown in [**`docs/HARDWARE_90PCT.md`**](docs/HARDWARE_90PCT.md):
 
 | Segment & Silicon Families | Segment Coverage | ISA & Vector | Owner Bare-Metal Admission | Isolation & Mandatory IOMMU |
 | :--- | :---: | :--- | :--- | :--- |
@@ -107,57 +117,27 @@ Detailed segment-by-segment breakdown in [**`docs/HARDWARE_90PCT.md`**](docs/HAR
 ## Honest Trust Boundary
 
 Read [**`TRUST.md`**](TRUST.md) for the complete hardware and epistemic ledger:
-* **Zero AI inside the TCB:** LLMs, CEGIS superoptimizers, and `Trace2FSM` learners are untrusted candidate oracles; every binary must pass `QF_ABV` `UNSAT` + independent `< 500`-LoC `LRAT` verification.
-* **IOMMU mandatory for DMA:** No `.pcbm` binary touches a bus-mastering PCIe/SoC device unless `Stage-0` locks its IOMMU (`DART` / `SMMUv3` / `VT-d` / `AMD-Vi`) strictly to the workload's static ring pages.
-* **Speculation hardening:** Single-tenant core pinning (SMT sibling parked), branchless constant-time selects (`cmov`/`csel`), and `lfence` / `csdb; dsb sy` fences at domain transitions.
-* **Zero BootROM exploits:** Targets owner-enrollable Macs, PCs, servers, switches, unlocked ARM64 devices, and RISC-V systems; locked manufacturer-fused BootROMs are honestly documented out of scope.
+* **Zero AI inside the TCB:** LLMs, CEGIS superoptimizers, and `Trace2FSM` learners sit strictly outside the TCB; every `.pcbm` binary must pass `metal-smt` `UNSAT` + independent `stage0-lrat-check` linear proof verification.
+* **IOMMU mandatory for DMA:** Enforced in both `vm-pcbm-format` (`CAP_DMA_ENABLED` requires `CAP_IOMMU_LOCKED`) and `Stage-0` hardware firewall programming (`DART` / `SMMUv3` / `VT-d` / `AMD-Vi`).
+* **Speculation hardening:** Single-tenant core pinning (SMT sibling parked), branchless constant-time selects (`cmov`/`csel`), and `lfence` / `csdb; dsb sy` fences at domain boundaries.
+* **Zero BootROM exploits:** Locked manufacturer-fused BootROMs sit outside legal owner key enrollment and are documented honestly out of scope.
 
 ---
 
 ## Build & Verify
 
 ### Prerequisites
-* **Rust** (`rustup target add wasm32-unknown-unknown`) + optional Binaryen `wasm-opt`
-* **Node.js 22+** and **npm**
-* **Python 3.12+** (optional `z3-solver` for dual-engine differential parity + asset renderer)
+* **Rust** (`rustup target add wasm32-unknown-unknown riscv64gc-unknown-none-elf`) + `llvm-objcopy` + optional `wasm-opt` & `qemu-system-riscv64`
+* **Node.js 22+** and **Python 3.12+** (optional `z3-solver` for differential parity)
 
 ```bash
 npm install
-npm run verify      # Runs: cargo test (3 #![no_std] crates) -> build:wasm (+simd128 + wasm-opt)
-                    #       -> tsc --noEmit -> node --test tests/*.test.mjs -> Python Z3/BV 5/5 mutant gate
-
-npm run dev         # Local Cloudflare Worker + browser workbench dev server
-npm run deploy      # Deploy companion workbench to https://metal.thisness.us/
-```
-
----
-
-## Repository Structure
-
-```text
-verified-metal/
-├── crates/
-│   ├── vm-smt-wasm/               # #![no_std] Rust QF_BV Bit-Blaster + CDCL SAT + LRAT Verifier -> public/smt.wasm
-│   ├── vm-trace-wasm/             # #![no_std] Rust Trace2FSM .vmt Classifier & Mealy Inductor -> public/trace.wasm
-│   └── vm-edge-wasm/              # #![no_std] Rust .pcbm Header Validator & IEEE CRC32 Core -> src/edge.wasm
-├── docs/
-│   ├── ARCHITECTURE.md            # Formal bounded state-machine semantics & .pcbm wire spec
-│   ├── TRACE2FSM_PLAN.md          # Custom automated hypervisor MMIO/DMA trace learning engineering plan
-│   ├── SMT_SOLVER_PLAN.md         # Custom metal-smt QF_ABV + CDCL + independent LRAT solver build plan
-│   ├── HARDWARE_90PCT.md          # Top 90% global silicon coverage matrix & owner-boot ledger
-│   └── assets/                    # 2x-supersampled OLED-Neon hero & architecture blueprints
-├── scripts/
-│   ├── build_wasm.mjs             # Multi-crate Rust -> Wasm (+simd128 + wasm-opt) builder
-│   ├── verify_pcbm_demo.py        # Dual Z3 / symbolic-BV verifier & 5/5 adversarial mutant gate
-│   └── render_assets.py           # Reproducible WebGL2 raymarched OLED-Neon asset generator
-├── src/ & public/                 # Ancillary Cloudflare Worker & browser workbench (metal.thisness.us)
-├── tests/wasm_cores.test.mjs      # Automated Node.js Wasm execution tests across all 3 compiled cores
-├── TRUST.md                       # Explicit TCB, IOMMU, speculation & BootROM trust boundary
-└── CHANGELOG.md                   # Semantic version history
+npm run verify      # Runs: all 10 Rust crate test suites + 3 Wasm core builds + bare-metal Stage-0 RV64GC build
+                    #       + Worker tsc check + compiled Wasm execution tests + Python Z3 & .vmt capture gates
 ```
 
 ---
 
 ## License
 
-Released under the [MIT License](LICENSE). Self-hosted `Google Sans Code` font included under SIL Open Font License 1.1.
+Released under the [MIT License](LICENSE).

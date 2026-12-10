@@ -1,0 +1,16 @@
+[package]
+name = "vm-integration"
+version = "0.3.0"
+edition = "2024"
+license = "MIT"
+description = "End-to-end Verified Metal integration: RV64IM binary lifting -> metal-smt QF_ABV + LRAT -> .pcbm -> stage0-lrat-check -> Trace2FSM .hcd contracts."
+
+[dependencies]
+metal-smt = { path = "../metal-smt" }
+stage0-lrat-check = { path = "../stage0-lrat-check" }
+vm-pcbm-format = { path = "../vm-pcbm-format", features = ["std"] }
+vm-isa-rv64 = { path = "../vm-isa-rv64" }
+vmt-format = { path = "../vmt-format" }
+
+[dev-dependencies]
+vm-trace-learn = { path = "../vm-trace-learn" }

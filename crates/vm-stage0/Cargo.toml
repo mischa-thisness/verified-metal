@@ -1,0 +1,17 @@
+[package]
+name = "vm-stage0"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Bare-metal #![no_std] RV64GC Stage-0 Resident Firmware Monitor for Proof-Carrying Bare-Metal (.pcbm) boot."
+
+[dependencies]
+vm-pcbm-format = { path = "../vm-pcbm-format" }
+vm-isa-rv64 = { path = "../vm-isa-rv64", default-features = false }
+stage0-lrat-check = { path = "../stage0-lrat-check" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"

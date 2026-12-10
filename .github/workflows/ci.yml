@@ -1,4 +1,4 @@
-name: CI — Verified Metal Rust Wasm, SMT & Mutant Gate
+name: CI — Verified Metal Full-Stack Proof, Stage-0 QEMU Boot & Mutant Gate
 
 on:
   push:
@@ -11,16 +11,21 @@ permissions:
 
 jobs:
   verify-all:
-    name: Rust Wasm Cores + TypeScript Worker + QF_ABV Mutant Gate
+    name: 10 Rust Crates + QEMU RV64GC Stage-0 Boot + Wasm + Z3 Mutant Gate
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Rust (wasm32-unknown-unknown)
+      - name: Set up Rust (wasm32-unknown-unknown + riscv64gc-unknown-none-elf)
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-unknown-unknown
+          targets: wasm32-unknown-unknown,riscv64gc-unknown-none-elf
+
+      - name: Install QEMU RISC-V & LLVM objcopy
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq qemu-system-misc llvm
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
@@ -37,27 +42,40 @@ jobs:
           npm install
           python -m pip install --upgrade pip z3-solver
 
-      - name: Run Rust Unit Tests (3 #![no_std] Crates)
-        run: npm run test:rust
+      - name: Run All 10 Rust Crates (Native + Cross-Target #![no_std] Checks)
+        run: |
+          npm run test:rust
+          cargo check --manifest-path crates/stage0-lrat-check/Cargo.toml --target riscv64gc-unknown-none-elf
+          cargo check --manifest-path crates/stage0-lrat-check/Cargo.toml --target wasm32-unknown-unknown
+          cargo check --manifest-path crates/vm-pcbm-format/Cargo.toml --target riscv64gc-unknown-none-elf
+          cargo check --manifest-path crates/vm-isa-rv64/Cargo.toml --no-default-features --target riscv64gc-unknown-none-elf
+          cargo check --manifest-path crates/vmt-format/Cargo.toml --no-default-features --target wasm32-unknown-unknown
 
-      - name: Build All 3 Rust Wasm Cores (+simd128)
-        run: npm run build:wasm
+      - name: Build All 3 Rust Wasm Cores (+simd128) & Bare-Metal Stage-0 RV64GC Binary
+        run: |
+          npm run build:wasm
+          npm run build:stage0
 
-      - name: Typecheck Cloudflare Worker & Syntax-Check Frontend Modules
+      - name: Boot Bare-Metal Stage-0 RV64GC Firmware Live on QEMU virt (-bios none)
+        run: |
+          set +e
+          OUT=$(timeout 5s qemu-system-riscv64 -machine virt -bios none -nographic -kernel crates/vm-stage0/build/stage0-rv64.bin 2>&1)
+          set -e
+          echo "$OUT"
+          echo "$OUT" | grep -q "STAGE0_LRAT_OK"
+          echo "$OUT" | grep -q "STAGE0_VERIFIED_BOOT"
+          echo "$OUT" | grep -q "VM_PCBM_OK"
+          echo "$OUT" | grep -q "PCBM_HALT_OK"
+
+      - name: Typecheck Worker, Test Compiled Wasm Cores & Run Python Z3 + .vmt Gates
         run: |
           npm run check
-          node --check public/data.js
-          node --check public/app.js
-
-      - name: Run Compiled Wasm Execution Gate (smt.wasm + trace.wasm + edge.wasm)
-        run: npm run test:wasm
-
-      - name: Run Python Z3 + Builtin Symbolic BV 5/5 Mutant Gate
-        run: |
+          npm run test:wasm
           python scripts/verify_pcbm_demo.py --self-test --builtin-only
           python scripts/verify_pcbm_demo.py --self-test
+          python tools/vmt-qemu-capture/capture_qemu_trace.py --self-test
 
-      - name: Verify Required Documentation & Visual Assets
+      - name: Verify Documentation & Visual Surface
         run: |
           test -f README.md
           test -f TRUST.md

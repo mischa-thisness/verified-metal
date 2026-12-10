@@ -1,0 +1,9 @@
+[package]
+name = "metal-smt"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Clean-room programmable QF_ABV SMT solver with hash-consed AIG bit-blasting, 2WL CDCL, lazy array theory, and native LRAT proof emission."
+
+[dependencies]
+stage0-lrat-check = { path = "../stage0-lrat-check" }

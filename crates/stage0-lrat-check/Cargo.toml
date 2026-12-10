@@ -1,0 +1,9 @@
+[package]
+name = "stage0-lrat-check"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Clean-room #![no_std] zero-allocation linear-time LRAT proof verifier for Stage-0 bare-metal admission."
+
+[lib]
+path = "src/lib.rs"

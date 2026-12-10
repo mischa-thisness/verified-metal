@@ -1,0 +1,10 @@
+[package]
+name = "vm-pcbm-format"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Canonical #![no_std] binary .pcbm v1 wire format parser, validator, and builder."
+
+[features]
+default = []
+std = []

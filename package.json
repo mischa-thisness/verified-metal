@@ -1,10 +1,10 @@
 {
   "name": "verified-metal",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "license": "MIT",
-  "description": "Zero-OS formal state-machine synthesis observatory & Rust #![no_std] Wasm workbench (metal-smt CDCL/LRAT + Trace2FSM + Cloudflare Workers Edge).",
+  "description": "Zero-OS formal state-machine synthesis, custom QF_ABV metal-smt + LRAT, RV64IM Stage-0 bare-metal monitor & Trace2FSM active L* learner.",
   "homepage": "https://metal.thisness.us",
   "repository": {
     "type": "git",
@@ -12,11 +12,14 @@
   },
   "scripts": {
     "build:wasm": "node scripts/build_wasm.mjs",
-    "test:rust": "cargo test --manifest-path crates/vm-smt-wasm/Cargo.toml && cargo test --manifest-path crates/vm-trace-wasm/Cargo.toml && cargo test --manifest-path crates/vm-edge-wasm/Cargo.toml",
+    "build:stage0": "node scripts/build_stage0.mjs",
+    "test:rust:wasm": "cargo test --manifest-path crates/vm-smt-wasm/Cargo.toml && cargo test --manifest-path crates/vm-trace-wasm/Cargo.toml && cargo test --manifest-path crates/vm-edge-wasm/Cargo.toml",
+    "test:rust:core": "cargo test --manifest-path crates/stage0-lrat-check/Cargo.toml && cargo test --manifest-path crates/metal-smt/Cargo.toml --release && cargo test --manifest-path crates/vm-pcbm-format/Cargo.toml && cargo test --manifest-path crates/vm-isa-rv64/Cargo.toml && cargo test --manifest-path crates/vmt-format/Cargo.toml && cargo test --manifest-path crates/vm-trace-learn/Cargo.toml --release && cargo test --manifest-path crates/vm-integration/Cargo.toml --release",
+    "test:rust": "npm run test:rust:wasm && npm run test:rust:core",
     "test:wasm": "node --test tests/*.test.mjs",
-    "test:py": "python scripts/verify_pcbm_demo.py --self-test",
-    "check": "tsc --noEmit",
-    "verify": "npm run test:rust && npm run build:wasm && npm run check && npm run test:wasm && npm run test:py",
+    "test:py": "python scripts/verify_pcbm_demo.py --self-test && python tools/vmt-qemu-capture/capture_qemu_trace.py --self-test",
+    "check": "tsc --noEmit && node --check public/data.js && node --check public/app.js",
+    "verify": "npm run test:rust && npm run build:wasm && npm run build:stage0 && npm run check && npm run test:wasm && npm run test:py",
     "dev": "wrangler dev",
     "deploy": "wrangler deploy"
   },
