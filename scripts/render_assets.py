@@ -549,15 +549,15 @@ h1 {{
 
       <h1>Verified Metal</h1>
       <p class="subtitle">
-        Intent-to-bare-metal formal state-machine synthesis, custom Rust Wasm SMT &amp;
-        Trace2FSM across <strong>x86_64</strong>, <strong>ARM64</strong>, <strong>RV64GC</strong> &amp; 100G NICs.
+        Zero-OS formal state-machine synthesis: <strong>10 zero-dep Rust crates</strong>, 392-LoC LRAT checker &amp;
+        bare-metal <strong>RV64GC</strong> Stage-0 QEMU boot across <strong>x86_64</strong>, <strong>ARM64</strong> &amp; 100G NICs.
       </p>
 
       <div class="pills mono">
-        <span class="pill primary">Zero-OS · &lt;5 ms PCC</span>
-        <span class="pill">3 Rust Wasm Cores</span>
-        <span class="pill">Top 90% Silicon</span>
-        <span class="pill">CDCL + LRAT</span>
+        <span class="pill primary">v0.3.0 · 392-LoC LRAT</span>
+        <span class="pill">10 Zero-Dep Crates</span>
+        <span class="pill">4.1 KB RV64GC Stage-0</span>
+        <span class="pill">5/5 Mutants Killed</span>
       </div>
     </div>
   </div>
@@ -822,7 +822,7 @@ li strong {{
         <div class="eyebrow mono"><span class="dot"></span>ARCHITECTURE &amp; VERIFICATION SIGNAL FLOW</div>
         <div class="title">Verified Metal · Intent → Trace2FSM → metal-smt CEGIS → Bare Silicon</div>
       </div>
-      <div class="meta mono">x86_64 · AArch64 · RV64GC · Custom Rust Wasm CDCL/LRAT · &lt; 2,500 LoC Stage-0</div>
+      <div class="meta mono">v0.3.0 · 10 Zero-Dep Rust Crates · 392-LoC LRAT · 4,120 B RV64GC Stage-0 QEMU Boot</div>
     </div>
 
     <div class="grid">
@@ -843,12 +843,12 @@ li strong {{
         <div class="card">
           <div class="card-top">
             <span class="card-title">Hypervisor Trace2FSM</span>
-            <span class="tag zinc mono">trace.wasm</span>
+            <span class="tag zinc mono">vm-trace-learn</span>
           </div>
           <ul>
             <li><strong>Stage-2 / EPT Probe:</strong> traps vendor OS MMIO/IRQ/DMA via ARM64 EL2 (<code>m1n1</code>) or x86 EPT</li>
             <li><strong>Symbolic Classifier:</strong> tags <code>W1C_IRQ</code>, <code>STATUS_POLL</code>, <code>DOORBELL</code> &amp; <code>DMA_RING_BASE</code></li>
-            <li><strong>Active L* Induction:</strong> emits deterministic Mealy <code>.hcd</code> contracts validated on silicon</li>
+            <li><strong>Active L* Induction:</strong> emits deterministic Mealy <code>.hcd</code> contracts (<code>vmt-format</code> + Wasm)</li>
           </ul>
         </div>
 
@@ -886,12 +886,12 @@ li strong {{
         <div class="card neon-cyan">
           <div class="card-top">
             <span class="card-title">Custom metal-smt Core</span>
-            <span class="tag mono">smt.wasm</span>
+            <span class="tag mono">metal-smt</span>
           </div>
           <ul>
-            <li><strong>#![no_std] CDCL + AIG:</strong> native &amp; in-browser Wasm <code>QF_ABV</code> BitVector refutation</li>
+            <li><strong>#![no_std] CDCL + 2WL + AIG:</strong> native &amp; Wasm <code>QF_ABV</code> BitVector refutation (<code>vm-isa-rv64</code>)</li>
             <li><strong>CEGIS Repair Loop:</strong> <code>SAT</code> counterexample packets drive cycle-accurate synthesis repair</li>
-            <li><strong>Native LRAT Proofs:</strong> independent <code>&lt;500 LoC</code> linear checker verifies every <code>UNSAT</code></li>
+            <li><strong>Native LRAT Proofs:</strong> independent <code>392 LoC</code> <code>stage0-lrat-check</code> verifies every <code>UNSAT</code></li>
           </ul>
         </div>
       </div>
@@ -918,12 +918,12 @@ li strong {{
         <div class="card neon-emerald">
           <div class="card-top">
             <span class="card-title">Stage-0 Firmware Monitor</span>
-            <span class="tag emerald mono">&lt; 2.5K LoC TCB</span>
+            <span class="tag emerald mono">4,120 B · RV64GC</span>
           </div>
           <ul>
-            <li><strong>&lt; 5 ms Proof Admission:</strong> rejects any tampered or unproved binary before 1 cycle runs</li>
+            <li><strong>Bare-Metal QEMU CI Boot:</strong> boots <code>vm-stage0</code> ELF at <code>0x8000_0000</code> (<code>STAGE0_LRAT_OK</code>)</li>
             <li><strong>IOMMU &amp; Page Firewalls:</strong> locks Apple <code>DART</code>, ARM <code>SMMUv3</code>, Intel <code>VT-d</code> &amp; <code>EPT</code>/<code>PMP</code></li>
-            <li><strong>Zero-OS Execution:</strong> <code>0</code> POSIX syscalls, <code>0</code> <code>sk_buff</code> copies, <code>0</code> VM/container tax</li>
+            <li><strong>Zero-OS Execution:</strong> <code>0</code> POSIX syscalls, <code>0</code> heap allocations, <code>0</code> VM/container tax</li>
           </ul>
         </div>
       </div>
@@ -937,8 +937,8 @@ li strong {{
       </div>
       <div class="bottom-pills">
         <span class="bpill">AI Strictly Outside TCB</span>
-        <span class="bpill">In-Browser Rust Wasm SMT &amp; Trace2FSM</span>
-        <span class="bpill">DART · SMMUv3 · VT-d · PMP</span>
+        <span class="bpill">10 Zero-Dep Rust Crates · 3 Wasm Cores</span>
+        <span class="bpill">392-LoC LRAT · 4,120 B Stage-0</span>
         <span class="bpill">5/5 Mutants Killed</span>
         <span class="bpill">MIT License</span>
       </div>

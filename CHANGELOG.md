@@ -5,6 +5,12 @@ All notable changes to **Verified Metal** (`mischa-thisness/verified-metal`) wil
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- **CI Bare-Metal `Stage-0` RV64GC QEMU Boot (`c9df614`, `.github/workflows/ci.yml`, `README.md`):** Installed `qemu-system-riscv` (`qemu-system-riscv64`) in GitHub Actions CI and gated every push/PR on booting the compiled `vm-stage0` ELF directly from reset vector `0x8000_0000` under `qemu-system-riscv64 -machine virt -bios none`, verifying all four serial proof-and-execution markers (`STAGE0_LRAT_OK`, `STAGE0_VERIFIED_BOOT`, `VM_PCBM_OK`, `PCBM_HALT_OK`).
+- **2026-12-16 `llms.txt`, `AGENTS.md` Refresh & Visual Suite Update (`llms.txt`, `AGENTS.md`, `docs/assets/*.png`):** Added clean public-safe `llms.txt` documenting the committed `v0.3.0` 10-crate architecture, `4,120`-byte `Stage-0` RV64GC QEMU `virt` boot, 3 `#![no_std]` Rust Wasm cores, and production Cloudflare Workers domains (`metal.thisness.us`, `mcp.metal.thisness.us`); refreshed `AGENTS.md` from `v0.1.0` to committed `v0.3.0` with `npm run verify`, cross-target `#![no_std]` checks, and live QEMU CI gates alongside the 2026-12-16 visual suite update.
+
 ## [0.3.0] - 2026-12-09
 
 ### Added

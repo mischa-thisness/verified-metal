@@ -1,0 +1,54 @@
+# Verified Metal (`mischa-thisness/verified-metal`, `v0.3.0`)
+
+> Intent-to-bare-metal formal state-machine synthesis, clean-room `QF_ABV` SMT (`metal-smt`), linear-time `LRAT` proof checking (`stage0-lrat-check`), bare-metal `RV64GC` `Stage-0` firmware (`vm-stage0`), and `Trace2FSM` Active Angluin $L^*$ peripheral contract learning targeting existing commercial, consumer, and networking silicon (`x86_64`, `AArch64`, `RV64GC`).
+
+- **Repository:** https://github.com/mischa-thisness/verified-metal
+- **Live Workbench (Cloudflare Workers):** https://metal.thisness.us/
+- **Read-Only Remote MCP (JSON-RPC 2.0, zero auth):** https://mcp.metal.thisness.us/ (`POST /mcp` or `POST /`; tools: `vm_overview`, `vm_hardware_matrix`, `vm_smt_spec`, `vm_trace2fsm_plan`, `vm_trust_boundary`)
+- **Committed Release:** `v0.3.0` (`HEAD: c9df614`)
+- **License:** MIT ([LICENSE](LICENSE))
+
+## Clean-Room Rust Crates (`v0.3.0`, Zero External Cargo Dependencies)
+
+Built clean-room in pure Rust across 10 test-gated Rust crates plus the bare-metal `vm-stage0` firmware monitor (all zero third-party Cargo dependencies):
+
+- **Core TCB — [crates/stage0-lrat-check/](crates/stage0-lrat-check/):** `392` code LoC `#![no_std]` `#![forbid(unsafe_code)]` zero-heap linear-time $O(|P|)$ slice and binary `LRAT` proof verifier (`Add` + `Delete`, strict RUP + empty-clause derivation, `10/10` soundness & tamper tests; compiles across host, `riscv64gc-unknown-none-elf`, and `wasm32-unknown-unknown`).
+- **Track 2 (`QF_ABV` SMT) — [crates/metal-smt/](crates/metal-smt/):** Hash-consed AIG, arbitrary `1..=64`-bit `QF_BV` (including Wallace 3:2 multiply), true `2WL` + 1-UIP + clause minimization + VSIDS binary heap + Luby CDCL SAT solver with native binary `LRAT` emission (`Add` + `Delete`), and lazy CEGAR disjoint Array theory (`12/12` tests in `0.41s`; 64-bit RAM/MMIO/IOMMU proofs in `0.28–2.25 ms`).
+- **Track 1 (`.pcbm` Format) — [crates/vm-pcbm-format/](crates/vm-pcbm-format/):** `#![no_std]` canonical 72-byte little-endian `.pcbm` v1 wire format (`PCBM`, ISA, capability flags, mandatory `CAP_IOMMU_LOCKED` when `CAP_DMA_ENABLED` is set, non-overlapping Arena/MMIO windows, dual IEEE 802.3 CRC32s; `7/7` tests).
+- **Track 1 (`RV64IM` Lifter & Emulator) — [crates/vm-isa-rv64/](crates/vm-isa-rv64/):** `#![no_std]` core + `std`; real 32-bit `RV64IM` + Zicsr decoder/encoder, cycle-accurate 8-entry locked NAPOT PMP (`L=1`, `W^X`) emulator, and static CFG/WCET + 64-bit interval/provenance machine-code verifier rejecting **5/5 real binary machine-code mutants** (`12/12` tests).
+- **Track 1 (Bare-Metal `Stage-0`) — [crates/vm-stage0/](crates/vm-stage0/):** `#![no_std]` `riscv64gc-unknown-none-elf` **`4,120`-byte** (`4.02 KiB`) M-mode firmware monitor (`stage0-rv64.bin` / `vm-stage0` ELF) booting from reset vector `0x8000_0000` on `qemu-system-riscv64 -machine virt -bios none`: parses `.pcbm`, runs `stage0-lrat-check` live in M-mode (`STAGE0_LRAT_OK`), programs locked NAPOT PMP (`STAGE0_VERIFIED_BOOT`), scrubs 29 GPRs, drops via `mret` into U-mode `.pcbm` (`VM_PCBM_OK`), and traps completion `ECALL` (`PCBM_HALT_OK`).
+- **Track 3 (`.vmt` / `.hcd` Codec) — [crates/vmt-format/](crates/vmt-format/):** `#![no_std]` canonical 32-byte `.vmt` v1 hypervisor MMIO/DMA trace binary codec (byte-for-byte IEEE CRC32 parity with [tools/vmt-qemu-capture/](tools/vmt-qemu-capture/)) and `.hcd` Hardware Contract Descriptor TOML/JSON/`QF_ABV` SMT-LIB2 exporter (`4/4` tests).
+- **Track 3 (Active $L^*$ Learner) — [crates/vm-trace-learn/](crates/vm-trace-learn/):** Real Active Angluin $L^*$ Mealy learner (prefix/suffix observation table + Rivest-Schapire $O(\log k)$ suffix split + Chow W-Method equivalence oracle) + QEMU & Asahi `m1n1` hypervisor trace importers; learns exact minimal FSMs for `VirtioNet` (`7` states), `NvmeQueue` (`8` states), and `AppleDcpDart` (`8` states) with `0` mismatches across `4,500` random traces / `79,441` steps (`6/6` tests).
+- **Cross-Track Bridge — [crates/vm-integration/](crates/vm-integration/):** Wires all 3 tracks end-to-end: raw RV64IM binary lifting → `metal-smt` 64-bit `QF_BV` + binary `LRAT` → `.pcbm` → `stage0-lrat-check` → locked-PMP RV64IM execution (`VM_PCBM_OK`) + proves $L^*$-learned `.hcd` IOMMU contracts inside `metal-smt` (`4/4` tests in `0.01s`).
+- **3 `#![no_std]` Rust Wasm (`+simd128`) Cores (`8.9 KiB` Brotli-11 total):**
+  1. [crates/vm-smt-wasm/](crates/vm-smt-wasm/) → `public/smt.wasm` (`6,511 B` — browser `QF_BV` bit-blaster + CDCL + independent LRAT verifier)
+  2. [crates/vm-trace-wasm/](crates/vm-trace-wasm/) → `public/trace.wasm` (`2,118 B` — browser `.vmt` MMIO/DMA trace classifier & Mealy FSM / `.hcd` synthesizer)
+  3. [crates/vm-edge-wasm/](crates/vm-edge-wasm/) → `src/edge.wasm` (`450 B` — AOT Cloudflare Edge `.pcbm` header validator & IEEE 802.3 CRC32 core)
+
+## Core Documentation & Entrypoints
+
+- [README.md](README.md) — Overview, 10-crate breakdown, QEMU `virt` `Stage-0` boot transcript, stack-collapse table, and build commands
+- [AGENTS.md](AGENTS.md) — Agent & contributor charter, verification commands, CI QEMU boot gate, and public hygiene discipline
+- [TRUST.md](TRUST.md) — Explicit Trusted Computing Base (TCB), zero-AI-in-TCB rule, mandatory IOMMU DMA containment, speculation contract, and owner-boot policy
+- [CHANGELOG.md](CHANGELOG.md) — Keep a Changelog 1.1.0 release history (`v0.1.0` → `v0.3.0` + `[Unreleased]`)
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — Formal bounded state-machine execution model $\mathcal{M} = (S, I, O, s_0, \delta, \mathcal{C})$ and `.pcbm` specification
+- [docs/SMT_SOLVER_PLAN.md](docs/SMT_SOLVER_PLAN.md) — Clean-room `metal-smt` (`QF_ABV` + `2WL` CDCL + `LRAT`) layered architecture
+- [docs/TRACE2FSM_PLAN.md](docs/TRACE2FSM_PLAN.md) — Automated hypervisor MMIO/DMA trace capture and Active $L^*$ peripheral learning architecture
+- [docs/HARDWARE_90PCT.md](docs/HARDWARE_90PCT.md) — Top-90% global commercial, consumer, and networking silicon coverage matrix
+- [src/worker.ts](src/worker.ts) & [wrangler.jsonc](wrangler.jsonc) — Cloudflare Workers workbench (`metal.thisness.us`) and read-only Remote MCP (`mcp.metal.thisness.us`)
+- [.github/workflows/ci.yml](.github/workflows/ci.yml) — Full CI pipeline including live `qemu-system-riscv64` bare-metal `Stage-0` boot
+
+## Build, Verification & Bare-Metal Boot
+
+```bash
+npm install
+npm run verify
+qemu-system-riscv64 -machine virt -bios none -nographic -monitor none -serial stdio \
+  -kernel crates/vm-stage0/target/riscv64gc-unknown-none-elf/release/vm-stage0
+```
+
+## Trust Boundary Summary
+
+- **Zero AI inside the TCB:** LLMs, CEGIS synthesizers, and `Trace2FSM` learners sit strictly outside the TCB. Admission requires deterministic `QF_ABV` `UNSAT` refutation checked by the `< 500`-LoC independent `stage0-lrat-check` kernel (`392` LoC) inside the `< 2,500`-LoC `Stage-0` monitor.
+- **IOMMU Mandatory for DMA:** Enforced in `.pcbm` validation (`CAP_DMA_ENABLED` requires `CAP_IOMMU_LOCKED`) and hardware firewall locks (Apple `DART`, ARM `SMMUv3`, Intel `VT-d`, AMD-Vi, RISC-V `IOPMP`).
+- **Owner-Authorized Boot Only:** Zero BootROM exploits; locked manufacturer-fused BootROMs are explicitly documented out of scope in [TRUST.md](TRUST.md).
