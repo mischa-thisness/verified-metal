@@ -18,7 +18,7 @@ interface Env {
   VM_VERSION?: string;
 }
 
-const ASSET_REV = '0.2.0';
+const ASSET_REV = '0.3.0';
 
 const CSP_HEADER = [
   "default-src 'self'",

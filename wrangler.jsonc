@@ -23,7 +23,7 @@
   },
   "vars": {
     "VM_REPO": "mischa-thisness/verified-metal",
-    "VM_VERSION": "0.2.0"
+    "VM_VERSION": "0.3.0"
   },
   "observability": {
     "enabled": true,
