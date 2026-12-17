@@ -1,0 +1,16 @@
+[package]
+name = "vm-isa-x86_64"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Clean-room x86_64 fixed-subset decoder/encoder, zero-heap EPT 4KB + VT-d IOMMU emulator with constant-time trace logger, Stage-0 VCG, and static constant-time/Spectre-v1/EPT verifier for .pcbm bundles."
+
+[features]
+default = ["std"]
+std = ["vm-pcbm-format/std"]
+
+[dependencies]
+vm-pcbm-format = { path = "../vm-pcbm-format" }
+
+[dev-dependencies]
+stage0-lrat-check = { path = "../stage0-lrat-check" }

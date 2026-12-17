@@ -11,23 +11,27 @@ permissions:
 
 jobs:
   verify-all:
-    name: 10 Rust Crates + QEMU RV64GC Stage-0 Boot + Wasm + Z3 Mutant Gate
+    name: Rust Crates + QEMU RV64GC & AArch64 EL2 Stage-0 Boot + Wasm + Z3 Mutant Gate
     runs-on: ubuntu-latest
+    env:
+      PHYSPROOF_SYNC_TOKEN: ${{ secrets.PHYSPROOF_SYNC_TOKEN }}
+      PHYSPROOF_LIVE_INGEST_TOKEN: ${{ secrets.PHYSPROOF_LIVE_INGEST_TOKEN }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Rust (wasm32-unknown-unknown + riscv64gc-unknown-none-elf + aarch64-unknown-none)
+      - name: Set up Rust (wasm32-unknown-unknown + riscv64gc-unknown-none-elf + aarch64-unknown-none + x86_64-unknown-none)
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-unknown-unknown,riscv64gc-unknown-none-elf,aarch64-unknown-none
+          targets: wasm32-unknown-unknown,riscv64gc-unknown-none-elf,aarch64-unknown-none,x86_64-unknown-none
 
-      - name: Install QEMU RISC-V & LLVM objcopy
+      - name: Install QEMU RISC-V, QEMU ARM64 & LLVM objcopy
         run: |
           sudo apt-get update -qq
           (sudo apt-get install -y -qq qemu-system-riscv || sudo apt-get install -y -qq qemu-system-misc)
-          sudo apt-get install -y -qq llvm
+          sudo apt-get install -y -qq qemu-system-arm llvm
           qemu-system-riscv64 --version
+          qemu-system-aarch64 --version
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
@@ -44,17 +48,20 @@ jobs:
           npm install
           python -m pip install --upgrade pip z3-solver
 
-      - name: Run All 10 Rust Crates (Native + Cross-Target #![no_std] Checks)
+      - name: Run All Rust Crates (Native + Cross-Target #![no_std] Checks)
         run: |
           npm run test:rust
           cargo check --manifest-path crates/stage0-lrat-check/Cargo.toml --target riscv64gc-unknown-none-elf
+          cargo check --manifest-path crates/stage0-lrat-check/Cargo.toml --target aarch64-unknown-none
           cargo check --manifest-path crates/stage0-lrat-check/Cargo.toml --target wasm32-unknown-unknown
           cargo check --manifest-path crates/vm-pcbm-format/Cargo.toml --target riscv64gc-unknown-none-elf
+          cargo check --manifest-path crates/vm-pcbm-format/Cargo.toml --target aarch64-unknown-none
           cargo check --manifest-path crates/vm-isa-rv64/Cargo.toml --no-default-features --target riscv64gc-unknown-none-elf
           cargo check --manifest-path crates/vm-isa-aarch64/Cargo.toml --no-default-features --target aarch64-unknown-none
+          cargo check --manifest-path crates/vm-isa-x86_64/Cargo.toml --no-default-features --target x86_64-unknown-none
           cargo check --manifest-path crates/vmt-format/Cargo.toml --no-default-features --target wasm32-unknown-unknown
 
-      - name: Build All 3 Rust Wasm Cores (+simd128) & Bare-Metal Stage-0 RV64GC Binary
+      - name: Build All 3 Rust Wasm Cores (+simd128) & Bare-Metal Stage-0 RV64GC + AArch64 EL2 Binaries
         run: |
           npm run build:wasm
           npm run build:stage0
@@ -71,6 +78,18 @@ jobs:
           echo "$OUT" | grep -q "VM_PCBM_OK"
           echo "$OUT" | grep -q "PCBM_HALT_OK"
 
+      - name: Boot Bare-Metal Stage-0 AArch64 EL2 Firmware Live on QEMU virt (virtualization=on)
+        run: |
+          set +e
+          OUT=$(timeout 5s qemu-system-aarch64 -machine virt,virtualization=on -cpu cortex-a53 -nographic -monitor none -serial stdio -kernel crates/vm-stage0-aarch64/target/aarch64-unknown-none/release/vm-stage0-aarch64 2>&1)
+          set -e
+          echo "$OUT"
+          echo "$OUT" | grep -q "STAGE0_AARCH64_VCG_OK"
+          echo "$OUT" | grep -q "STAGE0_AARCH64_LRAT_OK"
+          echo "$OUT" | grep -q "STAGE0_AARCH64_VERIFIED_BOOT"
+          echo "$OUT" | grep -q "VM_AARCH64_PCBM_OK"
+          echo "$OUT" | grep -q "PCBM_AARCH64_HALT_OK"
+
       - name: Typecheck Worker, Test Compiled Wasm Cores & Run Python Z3 + .vmt Gates
         run: |
           npm run check
@@ -79,6 +98,7 @@ jobs:
           python scripts/verify_pcbm_demo.py --self-test
           python tools/vmt-qemu-capture/capture_qemu_trace.py --self-test
           python scripts/emit_physproof_live.py --self-test
+          python scripts/build_metal_status.py --self-test
 
       - name: Verify Documentation & Visual Surface
         run: |
@@ -93,3 +113,13 @@ jobs:
           test -f docs/assets/architecture.png
           test -f docs/assets/stack-collapse.png
           test -f docs/assets/social-preview.png
+
+      - name: Publish Live metal-status.json & Observatory Telemetry to PhysProof Live
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && env.PHYSPROOF_SYNC_TOKEN != ''
+        run: |
+          python scripts/build_metal_status.py --publish --url https://physproof.thisness.us
+          if [ -n "${PHYSPROOF_LIVE_INGEST_TOKEN:-}" ]; then
+            python scripts/emit_physproof_live.py --room all --url https://physproof.thisness.us
+          else
+            echo "PHYSPROOF_LIVE_INGEST_TOKEN not configured; skipping live room stream."
+          fi

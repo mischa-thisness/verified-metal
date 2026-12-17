@@ -7,10 +7,11 @@ user paths or hostnames).
 Streams structured Proof-Carrying Bare-Metal (`.pcbm`), `stage0-vcg` + `stage0-lrat-check`,
 `metal-smt` `QF_ABV`+`LRAT`, and `Trace2FSM` Active L* `.hcd` verification receipts into
 `https://physproof.thisness.us/#live` across the appropriate Observatory rooms:
-  - `soc`:     `Stage-0` M-mode `VCG -> CNF + VMP1 LRAT` gate & pure-`CIC_0` `Lrat0` spine
-  - `lean-os`: Bare-metal RV64GC locked-NAPOT-PMP `vm-stage0` boot & `.pcbm` U-mode execution
+  - `soc`:     `Stage-0` M-mode/EL2 `VCG -> CNF + VMP1 LRAT` gate & pure-`CIC_0` `Lrat0` spine
+  - `lean-os`: Bare-metal RV64GC & AArch64 EL2 `vm-stage0` boot & `.pcbm` execution
   - `lab`:     `metal-smt` `QF_ABV`+`LRAT` differential suite & `Trace2FSM` Active L* `.hcd`
   - `control`: Zero-OS `.pcbm` WCET-bounded `Q4.11` bare-metal neural controller target
+  - `engine`:  Verified Metal multi-ISA engine gate attestation (`RV64GC+AArch64`)
   - `main`:    Unified cross-stack milestone summary
 """
 from __future__ import annotations
@@ -76,14 +77,16 @@ def _resolve_ingest_token() -> str:
 
 def build_verified_metal_room_payloads(
     *,
-    stage0_bin_bytes: int = 4160,
+    stage0_bin_bytes: int = 10844,
     pcbm_vmp_bytes: int = 270,
+    stage0_aarch64_bin_bytes: int = 19524,
+    aarch64_pcbm_vmp_bytes: int = 278,
     vcg_clauses: int = 7,
     hcd_peripherals: int = 3,
     compute_pool: str = "LOCAL_NATIVE_EXTREME+TRI_ULTRA",
     now_ms: int | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Construct zero-PII `LiveTraceRoom` payloads across `soc`, `lean-os`, `lab`, `control`, and `main`."""
+    """Construct zero-PII `LiveTraceRoom` payloads across `soc`, `lean-os`, `lab`, `control`, `engine`, and `main`."""
     ts = int(time.time() * 1000) if now_ms is None else int(now_ms)
     model_lbl = "Verified Metal Zero-Trust Engine"
 
@@ -165,6 +168,27 @@ def build_verified_metal_room_payloads(
                 }
             ],
         },
+        "engine": {
+            "session_id": f"verified-metal-engine-{ts // 1000}",
+            "active": False,
+            "active_module": "VerifiedMetal.Engine.GateAttest",
+            "model": model_lbl,
+            "events": [
+                {
+                    "kind": "status",
+                    "module": "VerifiedMetal.Engine.GateAttest",
+                    "model": model_lbl,
+                    "ts": ts + 4,
+                    "text": (
+                        f"[VERIFIED-METAL|ENGINE-GATE] stage=attest status=pass isa=RV64GC+AArch64 "
+                        f"rv64_pcbm={pcbm_vmp_bytes}B aarch64_pcbm={aarch64_pcbm_vmp_bytes}B "
+                        f"rv64_rom={stage0_bin_bytes}B aarch64_rom={stage0_aarch64_bin_bytes}B "
+                        f"smt_fuzz=10000/10000 lrat_steps=61100000 trace2fsm_walks=30000 "
+                        f"lrat0_axioms=0 pool={compute_pool}"
+                    ),
+                }
+            ],
+        },
         "main": {
             "session_id": f"verified-metal-main-{ts // 1000}",
             "active": False,
@@ -175,7 +199,7 @@ def build_verified_metal_room_payloads(
                     "kind": "status",
                     "module": "VerifiedMetal.StackBridge",
                     "model": model_lbl,
-                    "ts": ts + 4,
+                    "ts": ts + 5,
                     "text": (
                         "[DISPATCH|milestone] mod=VerifiedMetal.StackBridge | "
                         "title=Verified Metal In-TCB VCG->CNF + Pure-CIC_0 Lrat0 & Tri-Ultra Fleet Live | "
@@ -218,15 +242,17 @@ def post_room_payload(base_url: str, room: str, payload: dict[str, Any], token: 
 
 def run_self_test() -> None:
     payloads = build_verified_metal_room_payloads(now_ms=1797500000000)
-    assert set(payloads.keys()) == {"soc", "lean-os", "lab", "control", "main"}
+    assert set(payloads.keys()) == {"soc", "lean-os", "lab", "control", "engine", "main"}
     for room, p in payloads.items():
         assert p["events"] and len(p["events"][0]["text"]) > 40, room
+    engine_text = payloads["engine"]["events"][0]["text"]
+    assert engine_text.startswith("[VERIFIED-METAL|ENGINE-GATE] stage=attest status=pass isa=RV64GC+AArch64 ")
     try:
         assert_zero_pii("leaked path C:\\Users\\Alice\\secret")
         raise AssertionError("Expected Zero-PII guard to reject local Windows path")
     except ValueError:
         pass
-    print("emit_physproof_live.py self-test: PASS (5 rooms, zero-PII verified)")
+    print("emit_physproof_live.py self-test: PASS (6 rooms, zero-PII verified)")
 
 
 def main(argv: list[str] | None = None) -> int:

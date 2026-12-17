@@ -21,6 +21,7 @@ dependencies = [
  "stage0-lrat-check",
  "vm-isa-aarch64",
  "vm-isa-rv64",
+ "vm-isa-x86_64",
  "vm-pcbm-format",
  "vm-trace-learn",
  "vmt-format",
@@ -42,6 +43,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "vm-isa-x86_64"
+version = "0.1.0"
+dependencies = [
+ "stage0-lrat-check",
+ "vm-pcbm-format",
+]
+
+[[package]]
 name = "vm-pcbm-format"
 version = "0.1.0"
 
@@ -49,6 +58,7 @@ version = "0.1.0"
 name = "vm-trace-learn"
 version = "0.3.0"
 dependencies = [
+ "metal-smt",
  "vmt-format",
 ]
 

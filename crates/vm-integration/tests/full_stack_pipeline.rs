@@ -459,3 +459,245 @@ fn full_stack_aarch64_el2_stage0_vcg_vmp_lrat_forgery_rejection_and_stage2_fault
         } if far == EL0_ARENA_BASE + 0xFFC0 + 0x80
     ));
 }
+
+#[test]
+fn full_stack_x86_64_vmx_ept_vtd_stage0_vcg_lrat_constant_time_and_mutant_gate() {
+    use stage0_lrat_check::{
+        VmpError, encode_vmp_into, verify_vmp_container_against_vcg_cnf,
+    };
+    use vm_integration::MetalSmtX86_64Oracle;
+    use vm_isa_x86_64::decode::{Cond as X86Cond, Instruction as X86Insn, encode as x86_encode, reg as x86_reg};
+    use vm_isa_x86_64::exec::{HaltReason as X86Halt, VmExitCause, X86_64Emulator};
+    use vm_isa_x86_64::kernel::{
+        EXPECTED_KERNEL_UART_OUTPUT as X86_EXPECTED_UART, GUEST_CODE_BASE,
+        KERNEL_CMOV_INSN_IDX, KERNEL_DMA_GPA_INSN_IDX, KERNEL_INSN_COUNT,
+        KERNEL_LFENCE_BOUNDS_INSN_IDX, PCBM_VMCALL_EXIT_SYSCALL, STAGE0_VMX_MONITOR_BASE,
+        STAGE0_VMX_MONITOR_SIZE, assemble_x86_64_text, verified_x86_64_dma_vmx_kernel_insns,
+        verified_x86_64_dma_vmx_kernel_spec, verified_x86_64_dma_vmx_kernel_vmp_pcbm,
+    };
+    use vm_isa_x86_64::stage0_vcg::{
+        STAGE0_VCG_PACKED_CNF_LEN as X86_VCG_CNF_LEN, Stage0VcgError as X86VcgErr,
+        emit_x86_64_stage0_vcg_packed_cnf,
+    };
+    use vm_isa_x86_64::verify::{
+        VerifyConfig as X86VerifyConfig, VerifyError as X86VerifyErr,
+        verify_bundle_with_oracle as x86_verify_with_oracle,
+    };
+    use vm_pcbm_format::{PCBM_HEADER_CRC_LEN, crc32_ieee};
+
+    fn patch_x86(mut insns: [X86Insn; KERNEL_INSN_COUNT]) -> Vec<u8> {
+        let mut offsets = [0usize; KERNEL_INSN_COUNT + 1];
+        for i in 0..KERNEL_INSN_COUNT {
+            offsets[i + 1] = offsets[i] + (x86_encode(insns[i]).unwrap().len as usize);
+        }
+        if let X86Insn::JccRel32 { cond, .. } = insns[9] {
+            insns[9] = X86Insn::JccRel32 {
+                cond,
+                rel: (offsets[19] as i64 - offsets[10] as i64) as i32,
+            };
+        }
+        if let X86Insn::JccRel32 { cond, .. } = insns[48] {
+            insns[48] = X86Insn::JccRel32 {
+                cond,
+                rel: (offsets[40] as i64 - offsets[49] as i64) as i32,
+            };
+        }
+        assemble_x86_64_text(&insns)
+    }
+
+    // 1. Canonical 454-byte VMP-carrying x86_64 .pcbm passes Stage-0 VMX VCG -> CNF + LRAT gate!
+    let raw_pcbm = verified_x86_64_dma_vmx_kernel_vmp_pcbm();
+    let bundle = PcbmBundle::parse(&raw_pcbm).expect("canonical x86_64 VMP .pcbm must parse");
+    let mut vcg_cnf = [0u8; X86_VCG_CNF_LEN];
+    let (num_vars, num_clauses, cnf_len) = emit_x86_64_stage0_vcg_packed_cnf(
+        &bundle.header,
+        bundle.text,
+        GUEST_CODE_BASE,
+        STAGE0_VMX_MONITOR_BASE,
+        STAGE0_VMX_MONITOR_SIZE,
+        &mut vcg_cnf,
+    )
+    .expect("Stage-0 x86_64 VMX VCG must discharge all 6 kernel invariants");
+    assert_eq!((num_vars, num_clauses, cnf_len), (6, 7, 19));
+
+    let text_crc = crc32_ieee(bundle.text);
+    let hdr_crc = crc32_ieee(&raw_pcbm[..PCBM_HEADER_CRC_LEN]);
+    verify_vmp_container_against_vcg_cnf(
+        bundle.proof,
+        text_crc,
+        hdr_crc,
+        num_vars,
+        &vcg_cnf[..cnf_len],
+    )
+    .expect("Stage-0 x86_64 VCG-bound VMP1 LRAT proof must verify");
+
+    // 2. Lift raw x86_64 machine bytes and prove EVERY EPT memory, VT-d DMA, and loop obligation
+    //    inside `metal-smt` `QF_BV` + `stage0-lrat-check`!
+    let oracle = MetalSmtX86_64Oracle::new();
+    let report = x86_verify_with_oracle(&bundle, &X86VerifyConfig::default(), &oracle)
+        .expect("verified x86_64 kernel must pass constant-time + LFENCE + metal-smt LRAT oracle");
+    let smt_proofs = oracle.take_proof_bundle();
+    assert!(smt_proofs.memory_proofs >= 11);
+    assert_eq!(smt_proofs.loop_proofs, 1);
+    assert!(smt_proofs.total_lrat_steps > 0);
+    assert_eq!(report.oracle_proof_id, Some(smt_proofs.total_lrat_steps as u64));
+
+    // 3. Boot on 4KB EPT + locked VT-d SLPT emulator & prove dynamic constant-time trace equality!
+    let mut cpu_a = X86_64Emulator::new();
+    let out_a = cpu_a.run_guest_payload(bundle.text, 0, 0x00, 12, bundle.header.wcet_cycles as u64);
+    let mut cpu_b = X86_64Emulator::new();
+    let out_b = cpu_b.run_guest_payload(bundle.text, 0, 0xCAFE_BABE_DEAD_BEEF, 12, bundle.header.wcet_cycles as u64);
+    assert_eq!(
+        out_a.halt,
+        X86Halt::VmcallExit {
+            syscall_id: PCBM_VMCALL_EXIT_SYSCALL,
+            exit_code: 0,
+        }
+    );
+    assert_eq!(out_a.uart_tx.as_slice(), X86_EXPECTED_UART);
+    assert_eq!(out_a.dma_transfers, 1);
+    assert_eq!(out_a.ct_trace_digest, out_b.ct_trace_digest);
+    assert_eq!(cpu_a.core.ct_trace.as_slice(), cpu_b.core.ct_trace.as_slice());
+
+    // 4. Dummy-CNF forgery attack: exact text_crc + hdr_crc + valid LRAT of `[[1], [-1]]` -> REJECTED!
+    let dummy_clauses: [&[i32]; 2] = [&[1], &[-1]];
+    let dummy_lrat: [u8; 6] = [b'a', 3, 0, 1, 2, 0];
+    let mut forged_vmp = [0u8; 96];
+    let forged_len = encode_vmp_into(
+        num_vars,
+        &dummy_clauses,
+        &dummy_lrat,
+        text_crc,
+        hdr_crc,
+        &mut forged_vmp,
+    )
+    .expect("encode forged x86_64 dummy-CNF VMP1");
+    assert_eq!(
+        verify_vmp_container_against_vcg_cnf(
+            &forged_vmp[..forged_len],
+            text_crc,
+            hdr_crc,
+            num_vars,
+            &vcg_cnf[..cnf_len],
+        ),
+        Err(VmpError::ExpectedCnfMismatch)
+    );
+
+    // 5. Missing LFENCE mutant -> rejected by Stage-0 VCG & verifier
+    let mut no_lfence = verified_x86_64_dma_vmx_kernel_insns();
+    no_lfence[KERNEL_LFENCE_BOUNDS_INSN_IDX] = X86Insn::Nop;
+    let raw_nl = encode_pcbm(&verified_x86_64_dma_vmx_kernel_spec(), &patch_x86(no_lfence), &[]).unwrap();
+    let b_nl = PcbmBundle::parse(&raw_nl).unwrap();
+    assert!(matches!(
+        emit_x86_64_stage0_vcg_packed_cnf(&b_nl.header, b_nl.text, GUEST_CODE_BASE, STAGE0_VMX_MONITOR_BASE, STAGE0_VMX_MONITOR_SIZE, &mut vcg_cnf),
+        Err(X86VcgErr::MissingSpeculationBarrier { .. })
+    ));
+    assert!(matches!(
+        x86_verify_with_oracle(&b_nl, &X86VerifyConfig::default(), &MetalSmtX86_64Oracle::new()),
+        Err(X86VerifyErr::MissingSpeculationBarrier { .. })
+    ));
+
+    // 6. Secret-dependent Jcc mutant -> rejected by Stage-0 VCG & verifier
+    let mut sec_jcc = verified_x86_64_dma_vmx_kernel_insns();
+    sec_jcc[KERNEL_CMOV_INSN_IDX] = X86Insn::JccRel32 { cond: X86Cond::A, rel: 0 };
+    let raw_sj = encode_pcbm(&verified_x86_64_dma_vmx_kernel_spec(), &patch_x86(sec_jcc), &[]).unwrap();
+    let b_sj = PcbmBundle::parse(&raw_sj).unwrap();
+    assert!(matches!(
+        emit_x86_64_stage0_vcg_packed_cnf(&b_sj.header, b_sj.text, GUEST_CODE_BASE, STAGE0_VMX_MONITOR_BASE, STAGE0_VMX_MONITOR_SIZE, &mut vcg_cnf),
+        Err(X86VcgErr::SecretDependentBranch { .. })
+    ));
+
+    // 7. Rogue VT-d DMA targeting Stage-0 Monitor RAM -> rejected statically & trapped by VT-d SLPT!
+    let mut rogue_dma = verified_x86_64_dma_vmx_kernel_insns();
+    rogue_dma[KERNEL_DMA_GPA_INSN_IDX] = X86Insn::MovImm64 {
+        dst: x86_reg::R14,
+        imm: STAGE0_VMX_MONITOR_BASE,
+    };
+    let raw_rd = encode_pcbm(&verified_x86_64_dma_vmx_kernel_spec(), &patch_x86(rogue_dma), &[]).unwrap();
+    let b_rd = PcbmBundle::parse(&raw_rd).unwrap();
+    assert!(matches!(
+        emit_x86_64_stage0_vcg_packed_cnf(&b_rd.header, b_rd.text, GUEST_CODE_BASE, STAGE0_VMX_MONITOR_BASE, STAGE0_VMX_MONITOR_SIZE, &mut vcg_cnf),
+        Err(X86VcgErr::VtdDmaOutOfBounds { .. })
+    ));
+    let mut trap_cpu = X86_64Emulator::new();
+    let trap_out = trap_cpu.run_guest_payload(b_rd.text, 0, 1, 2, 256);
+    assert!(matches!(
+        trap_out.halt,
+        X86Halt::VmExit {
+            cause: VmExitCause::VtdDmaFault,
+            fault_gpa,
+            ..
+        } if fault_gpa == STAGE0_VMX_MONITOR_BASE
+    ));
+}
+
+#[test]
+fn full_stack_interleaved_bbc_four_twins_hcd1_and_four_buggy_mutants() {
+    use vm_trace_learn::{
+        BbcConfig, BbcProperty, BuggyDeviceMutant, BuggyMutantKind, InterleavedBbcLearner,
+        Smmuv3VtdOracle, VirtioBlkOracle, learn_and_emit_hcd_bbc, verify_hcd1_binary,
+    };
+
+    // 1. Learn all 4 device twins via Interleaved BBC Active L* -> verify HCD1 & metal-smt IOMMU LRAT
+    let mut vnet = VirtioNetOracle::new();
+    let vnet_b = learn_and_emit_hcd_bbc(
+        &mut vnet,
+        &[],
+        &LearnHcdConfig::from_profile(&VirtioNetOracle::profile()),
+        &BbcConfig::default(),
+    );
+    assert!(vnet_b.violations.is_empty());
+    assert_eq!(verify_hcd1_binary(&vnet_b.hcd1_binary).unwrap().0, 7);
+    assert!(verify_hcd_iommu_contract(&vnet_b.hcd.contract).is_ok());
+
+    let mut vblk = VirtioBlkOracle::new();
+    let vblk_b = learn_and_emit_hcd_bbc(
+        &mut vblk,
+        &[],
+        &LearnHcdConfig::from_profile(&VirtioBlkOracle::profile()),
+        &BbcConfig::strict_non_reentrant(),
+    );
+    assert!(vblk_b.violations.is_empty());
+    assert_eq!(verify_hcd1_binary(&vblk_b.hcd1_binary).unwrap().0, 8);
+    assert!(verify_hcd_iommu_contract(&vblk_b.hcd.contract).is_ok());
+
+    let mut nvme = NvmeQueueOracle::new();
+    let nvme_b = learn_and_emit_hcd_bbc(
+        &mut nvme,
+        &[],
+        &LearnHcdConfig::from_profile(&NvmeQueueOracle::profile()),
+        &BbcConfig::default(),
+    );
+    assert!(nvme_b.violations.is_empty());
+    assert_eq!(verify_hcd1_binary(&nvme_b.hcd1_binary).unwrap().0, 8);
+    assert!(verify_hcd_iommu_contract(&nvme_b.hcd.contract).is_ok());
+
+    let mut smmu = Smmuv3VtdOracle::new();
+    let smmu_b = learn_and_emit_hcd_bbc(
+        &mut smmu,
+        &[],
+        &LearnHcdConfig::from_profile(&Smmuv3VtdOracle::profile()),
+        &BbcConfig::two_deep_pipeline(),
+    );
+    assert!(smmu_b.violations.is_empty());
+    assert!(smmu_b.bbc_telemetry.bbc_spurious_cex_refined >= 1);
+    assert_eq!(verify_hcd1_binary(&smmu_b.hcd1_binary).unwrap().0, 8);
+    assert!(verify_hcd_iommu_contract(&smmu_b.hcd.contract).is_ok());
+
+    // 2. Constructively kill 4/4 buggy device mutants
+    for (kind, cfg, prop) in [
+        (BuggyMutantKind::MissingDmaFence, BbcConfig::default(), BbcProperty::NoUnfencedDoorbellAcceptance),
+        (BuggyMutantKind::UnmaskedIrqReentrancy, BbcConfig::strict_non_reentrant(), BbcProperty::NoUnmaskedIrqReentrancy),
+        (BuggyMutantKind::OutOfOrderQueueDoorbell, BbcConfig::default(), BbcProperty::NoPrematureDoorbellBeforeIommuAndQueue),
+        (BuggyMutantKind::RogueIommuFaultBypass, BbcConfig::default(), BbcProperty::NoRogueDmaBypass),
+    ] {
+        let mut m = BuggyDeviceMutant::new(kind);
+        let r = InterleavedBbcLearner::new(cfg).learn_and_check(&mut m);
+        assert!(
+            r.violations.iter().any(|v| v.property == prop),
+            "expected BBC to kill {} via {:?}",
+            kind.name(),
+            prop
+        );
+    }
+}

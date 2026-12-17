@@ -3,7 +3,8 @@ name = "vm-trace-learn"
 version = "0.3.0"
 edition = "2024"
 license = "MIT"
-description = "Active Angluin L* Mealy automaton learner, stateful hardware peripheral oracles, and real QEMU / Apple m1n1 trace importers for Verified Metal Trace2FSM."
+description = "Active Angluin L* + Interleaved Black-Box Checking (BBC) Mealy automaton learner backed by metal-smt QF_BV + LRAT, stateful hardware peripheral twins, and QEMU/m1n1 trace importers."
 
 [dependencies]
+metal-smt = { path = "../metal-smt" }
 vmt-format = { path = "../vmt-format" }

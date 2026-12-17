@@ -1,7 +1,9 @@
 use vm_trace_learn::{
-    AppleDcpDartOracle, HwAction, HwResponse, LStarLearner, LearnHcdConfig, MealyOracle,
-    NvmeQueueOracle, ObservationTable, VirtioNetOracle, classify_vmt_events,
-    import_m1n1_hypervisor_log, import_qemu_mmio_log, learn_and_emit_hcd, verify_equivalence,
+    AppleDcpDartOracle, BbcConfig, BbcProperty, BuggyDeviceMutant, BuggyMutantKind, HwAction,
+    HwResponse, InterleavedBbcLearner, LStarLearner, LearnHcdConfig, MealyOracle, NvmeQueueOracle,
+    ObservationTable, Smmuv3VtdOracle, VirtioBlkOracle, VirtioNetOracle, classify_vmt_events,
+    import_m1n1_hypervisor_log, import_qemu_mmio_log, learn_and_emit_hcd, learn_and_emit_hcd_bbc,
+    verify_equivalence, verify_hcd1_binary,
 };
 use vmt_format::{
     FL_BARRIER_PRE, FL_IOMMU_MAP, FL_IRQ_PENDING, FL_WRITE, HcdRegisterClass, TargetArch,
@@ -542,4 +544,153 @@ fn qemu_and_m1n1_importers_round_trip_vmt_binary_and_reject_corrupted_crc() {
         faulty_analysis.iommu_violations >= 1,
         "Stage-0 RAM DMA alias must trigger passive IOMMU violation"
     );
+}
+
+#[test]
+fn interleaved_bbc_active_lstar_learns_all_four_device_twins_with_lrat_proofs_and_hcd1() {
+    // 1. VirtIO-Net (7 minimal states)
+    let mut vnet = VirtioNetOracle::new();
+    let vnet_prof = VirtioNetOracle::profile();
+    let vnet_res = learn_and_emit_hcd_bbc(
+        &mut vnet,
+        &[],
+        &LearnHcdConfig::from_profile(&vnet_prof),
+        &BbcConfig::default(),
+    );
+    assert_eq!(vnet_res.hcd.machine.num_states(), 7);
+    assert!(vnet_res.hcd.machine.is_minimal());
+    assert!(vnet_res.violations.is_empty());
+    assert!(vnet_res.bbc_telemetry.smt_unsat_proofs_verified >= 4);
+    assert!(vnet_res.bbc_telemetry.total_lrat_steps > 0);
+    assert_eq!(
+        verify_hcd1_binary(&vnet_res.hcd1_binary).expect("HCD1 binary verify"),
+        (7, vnet_res.hcd.contract.contract_crc32)
+    );
+    verify_equivalence(&mut vnet, &vnet_res.hcd.machine, 2_000, 28, 0xBBC0_0001)
+        .expect("VirtIO-Net BBC conformance 0 mismatches");
+
+    // 2. VirtIO-Blk (8 minimal states, strict non-reentrant block IRQ discipline)
+    let mut vblk = VirtioBlkOracle::new();
+    let vblk_prof = VirtioBlkOracle::profile();
+    let vblk_res = learn_and_emit_hcd_bbc(
+        &mut vblk,
+        &[],
+        &LearnHcdConfig::from_profile(&vblk_prof),
+        &BbcConfig::strict_non_reentrant(),
+    );
+    assert_eq!(vblk_res.hcd.machine.num_states(), 8);
+    assert!(vblk_res.hcd.machine.is_minimal());
+    assert!(vblk_res.violations.is_empty());
+    assert!(vblk_res.bbc_telemetry.smt_unsat_proofs_verified >= 5);
+    assert_eq!(
+        verify_hcd1_binary(&vblk_res.hcd1_binary).expect("VirtIO-Blk HCD1 verify"),
+        (8, vblk_res.hcd.contract.contract_crc32)
+    );
+    verify_equivalence(&mut vblk, &vblk_res.hcd.machine, 2_000, 28, 0xBBC0_0002)
+        .expect("VirtIO-Blk BBC conformance 0 mismatches");
+
+    // 3. NVMe Queue (8 minimal states, CC.EN -> CSTS.RDY poll convergence)
+    let mut nvme = NvmeQueueOracle::new();
+    let nvme_prof = NvmeQueueOracle::profile();
+    let nvme_res = learn_and_emit_hcd_bbc(
+        &mut nvme,
+        &[],
+        &LearnHcdConfig::from_profile(&nvme_prof),
+        &BbcConfig::default(),
+    );
+    assert_eq!(nvme_res.hcd.machine.num_states(), 8);
+    assert!(nvme_res.hcd.machine.is_minimal());
+    assert!(nvme_res.violations.is_empty());
+    assert!(nvme_res.bbc_telemetry.smt_unsat_proofs_verified >= 4);
+    assert_eq!(
+        verify_hcd1_binary(&nvme_res.hcd1_binary).expect("NVMe HCD1 verify"),
+        (8, nvme_res.hcd.contract.contract_crc32)
+    );
+    verify_equivalence(&mut nvme, &nvme_res.hcd.machine, 2_000, 28, 0xBBC0_0003)
+        .expect("NVMe BBC conformance 0 mismatches");
+
+    // 4. SMMUv3 / VT-d (8 minimal states, 2-deep CMD_SYNC pipeline):
+    //    MUST trigger genuine Interleaved BBC spurious-SMT-counterexample refinement in Round 1!
+    let mut smmu = Smmuv3VtdOracle::new();
+    let smmu_prof = Smmuv3VtdOracle::profile();
+    let smmu_res = learn_and_emit_hcd_bbc(
+        &mut smmu,
+        &[],
+        &LearnHcdConfig::from_profile(&smmu_prof),
+        &BbcConfig::two_deep_pipeline(),
+    );
+    assert_eq!(smmu_res.hcd.machine.num_states(), 8);
+    assert!(smmu_res.hcd.machine.is_minimal());
+    assert!(smmu_res.violations.is_empty());
+    assert!(
+        smmu_res.bbc_telemetry.bbc_spurious_cex_refined >= 1,
+        "SMMUv3/VT-d 2-deep CMD_SYNC must trigger >= 1 spurious metal-smt counterexample refinement directly inside L* loop!"
+    );
+    assert!(smmu_res.bbc_telemetry.lstar.rounds >= 2);
+    assert!(smmu_res.bbc_telemetry.smt_unsat_proofs_verified >= 5);
+    assert_eq!(
+        verify_hcd1_binary(&smmu_res.hcd1_binary).expect("SMMUv3/VT-d HCD1 verify"),
+        (8, smmu_res.hcd.contract.contract_crc32)
+    );
+    verify_equivalence(&mut smmu, &smmu_res.hcd.machine, 2_000, 28, 0xBBC0_0004)
+        .expect("SMMUv3/VT-d BBC conformance 0 mismatches");
+}
+
+#[test]
+fn interleaved_bbc_constructively_kills_all_four_buggy_hardware_device_mutants() {
+    let cases = [
+        (
+            BuggyMutantKind::MissingDmaFence,
+            BbcConfig::default(),
+            BbcProperty::NoUnfencedDoorbellAcceptance,
+        ),
+        (
+            BuggyMutantKind::UnmaskedIrqReentrancy,
+            BbcConfig::strict_non_reentrant(),
+            BbcProperty::NoUnmaskedIrqReentrancy,
+        ),
+        (
+            BuggyMutantKind::OutOfOrderQueueDoorbell,
+            BbcConfig::default(),
+            BbcProperty::NoPrematureDoorbellBeforeIommuAndQueue,
+        ),
+        (
+            BuggyMutantKind::RogueIommuFaultBypass,
+            BbcConfig::default(),
+            BbcProperty::NoRogueDmaBypass,
+        ),
+    ];
+
+    let mut killed = 0usize;
+    for (kind, mut cfg, expected_prop) in cases {
+        cfg.stop_on_confirmed_bug = false;
+        let learner = InterleavedBbcLearner::new(cfg);
+        let mut mutant = BuggyDeviceMutant::new(kind);
+        let res = learner.learn_and_check(&mut mutant);
+
+        let matching = res
+            .violations
+            .iter()
+            .find(|v| v.property == expected_prop)
+            .unwrap_or_else(|| {
+                panic!(
+                    "Interleaved BBC failed to kill {} via {:?}",
+                    kind.name(),
+                    expected_prop
+                )
+            });
+
+        // Independently replay the SMT-synthesized witness on the real black-box mutant!
+        let replay = mutant.query(&matching.witness_actions);
+        assert_eq!(
+            replay,
+            matching.actual_outputs,
+            "replayed witness on {} must reproduce confirmed bug outputs exactly",
+            kind.name()
+        );
+        assert!(!matching.witness_actions.is_empty());
+        killed += 1;
+    }
+
+    assert_eq!(killed, 4, "all 4/4 buggy hardware device mutants MUST be constructively killed");
 }

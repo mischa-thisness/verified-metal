@@ -6,12 +6,14 @@ members = [
     "crates/vm-pcbm-format",
     "crates/vm-isa-rv64",
     "crates/vm-isa-aarch64",
+    "crates/vm-isa-x86_64",
     "crates/vmt-format",
     "crates/vm-trace-learn",
     "crates/vm-integration",
 ]
 exclude = [
     "crates/vm-stage0",
+    "crates/vm-stage0-aarch64",
     "crates/vm-smt-wasm",
     "crates/vm-trace-wasm",
     "crates/vm-edge-wasm",
