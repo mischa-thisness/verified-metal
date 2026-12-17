@@ -17,11 +17,14 @@ def _check_shard(path: str) -> dict[str, Any]:
 
     total = 0
     agreements = 0
+    disagreements_total = 0
     disagreements: list[dict[str, Any]] = []
     unknowns = 0
     by_fam: dict[int, dict[str, int]] = {}
     t0 = time.monotonic()
 
+    s = z3.Solver()
+    s.set("timeout", 5000)
     with open(path, "r", encoding="utf-8") as fh:
         for line in fh:
             line = line.strip()
@@ -32,9 +35,12 @@ def _check_shard(path: str) -> dict[str, Any]:
             expected = rec["status"]
             smt2 = rec["smt2"]
 
-            s = z3.Solver()
+            # Strict SMT-LIB2 parse: fail closed on any malformed syntax!
+            formula_body = smt2.replace("(check-sat)", "")
+            assertions = z3.parse_smt2_string(formula_body)
+            s.reset()
             s.set("timeout", 5000)
-            s.from_string(smt2)
+            s.add(assertions)
             res = str(s.check())
 
             total += 1
@@ -47,6 +53,7 @@ def _check_shard(path: str) -> dict[str, Any]:
                 unknowns += 1
                 slot["unknowns"] += 1
             else:
+                disagreements_total += 1
                 slot["disagreements"] += 1
                 if len(disagreements) < 10:
                     disagreements.append({"id": rec["id"], "fam": fam, "metal_smt": expected, "z3": res})
@@ -55,6 +62,7 @@ def _check_shard(path: str) -> dict[str, Any]:
         "shard": os.path.basename(path),
         "total": total,
         "agreements": agreements,
+        "disagreements_total": disagreements_total,
         "disagreements": disagreements,
         "unknowns": unknowns,
         "by_fam": by_fam,
@@ -82,6 +90,7 @@ def main() -> int:
 
     total = sum(r["total"] for r in results)
     agreements = sum(r["agreements"] for r in results)
+    disagreements_total = sum(r["disagreements_total"] for r in results)
     unknowns = sum(r["unknowns"] for r in results)
     disagreements = [d for r in results for d in r["disagreements"]]
     by_fam: dict[str, dict[str, int]] = {}
@@ -93,12 +102,12 @@ def main() -> int:
                 dst[k] += st[k]
 
     summary = {
-        "ok": len(disagreements) == 0 and unknowns == 0 and agreements == total,
+        "ok": disagreements_total == 0 and unknowns == 0 and agreements == total,
         "z3_version": z3.get_version_string(),
         "workers": min(args.workers, len(shards)),
         "total_checked": total,
         "agreements": agreements,
-        "disagreements_count": len(disagreements),
+        "disagreements_count": disagreements_total,
         "unknowns": unknowns,
         "disagreements_sample": disagreements,
         "by_fam": by_fam,

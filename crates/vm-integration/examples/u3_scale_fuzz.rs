@@ -147,12 +147,21 @@ fn gen_and_solve_qf_abv(
                     asserts.push_str(&format!("(assert (not (= (bvsub (bvadd a b) b) {})))\n", target.1));
                 }
                 1 => {
-                    // Unsigned carry-out iff wraparound (or negated variant)
+                    // Unsigned carry-out iff wraparound (or constrained overflow query)
                     let (sum, carry) = smt.bv_add_with_carry(&a, &b);
                     let wrapped = smt.bv_ult(&sum, &a);
+                    let wrap_smt = format!(
+                        "(= ((_ extract {w} {w}) (bvadd ((_ zero_extend 1) a) ((_ zero_extend 1) b))) #b1)"
+                    );
                     let cond = if rng.range(2) == 0 {
+                        asserts.push_str(&format!(
+                            "(assert (xor {wrap_smt} (bvult (bvadd a b) a)))\n"
+                        ));
                         smt.bool_xor(carry, wrapped)
                     } else {
+                        asserts.push_str(&format!(
+                            "(assert (and (bvuge a {hk1}) (bvule b {hk2}) {wrap_smt}))\n"
+                        ));
                         let lo = smt.bv_uge(&a, &ck1);
                         let hi = smt.bv_ule(&b, &ck2);
                         let g = smt.bool_and(lo, hi);
@@ -160,26 +169,6 @@ fn gen_and_solve_qf_abv(
                     };
                     smt.assert(cond);
                     root_lits.push(cond);
-                    let w1 = w + 1;
-                    let wrap_smt = format!(
-                        "(= ((_ extract {w} {w}) (bvadd ((_ zero_extend 1) a) ((_ zero_extend 1) b))) #b1)"
-                    );
-                    if asserts.is_empty() {
-                        // Match exact branch taken above using deterministic re-check
-                        let mut r2 = Rng::new(seed);
-                        let _ = r2.range(4);
-                        let _ = r2.bv_mask(w);
-                        let _ = r2.bv_mask(w);
-                        let _ = r2.range(5);
-                        if r2.range(2) == 0 {
-                            asserts.push_str(&format!("(assert (xor {wrap_smt} (bvult (bvadd a b) a)))\n"));
-                        } else {
-                            let _ = w1;
-                            asserts.push_str(&format!(
-                                "(assert (and (bvuge a {hk1}) (bvule b {hk2}) {wrap_smt}))\n"
-                            ));
-                        }
-                    }
                 }
                 2 => {
                     // De Morgan + shift/mask consistency
@@ -498,9 +487,9 @@ fn gen_and_solve_qf_abv(
             let hme = fmt_bv_hex(mon_end, 64);
             asserts.push_str(&format!(
                 "(assert (bvule off {hm}))\n\
-                 (let ((ea (bvadd {hb} off)))\n\
+                 (assert (let ((ea (bvadd {hb} off)))\n\
                    (let ((ea_end (bvadd ea {hw})))\n\
-                     (assert (or\n\
+                     (or\n\
                        (= ((_ extract 64 64) (bvadd ((_ zero_extend 1) {hb}) ((_ zero_extend 1) off))) #b1)\n\
                        (= ((_ extract 64 64) (bvadd ((_ zero_extend 1) ea) ((_ zero_extend 1) {hw}))) #b1)\n\
                        (bvult ea {hb})\n\
@@ -777,6 +766,26 @@ fn main() {
             "--seed" => {
                 base_seed = u64::from_str_radix(args[i + 1].trim_start_matches("0x"), 16).unwrap();
                 i += 2;
+            }
+            "--print-pcbm-hashes" => {
+                let rv = rv_kern::verified_uart_packet_kernel_vmp_pcbm();
+                let a64 = a64_kern::verified_aarch64_uart_kernel_vmp_pcbm();
+                let x86 = x86_kern::verified_x86_64_dma_vmx_kernel_vmp_pcbm();
+                let x86_b = PcbmBundle::parse(&x86).unwrap();
+                println!(
+                    "RV64_VMP_PCBM: {}B crc32=0x{:08x}\nAARCH64_VMP_PCBM: {}B crc32=0x{:08x}\nX86_64_VMP_PCBM: {}B crc32=0x{:08x} header_crc32=0x{:08x} payload_crc32=0x{:08x} text_crc32=0x{:08x} proof_crc32=0x{:08x}",
+                    rv.len(),
+                    crc32_ieee(&rv),
+                    a64.len(),
+                    crc32_ieee(&a64),
+                    x86.len(),
+                    crc32_ieee(&x86),
+                    x86_b.header.header_crc32,
+                    x86_b.header.payload_crc32,
+                    crc32_ieee(x86_b.text),
+                    crc32_ieee(x86_b.proof),
+                );
+                return;
             }
             other => panic!("unknown arg: {other}"),
         }
