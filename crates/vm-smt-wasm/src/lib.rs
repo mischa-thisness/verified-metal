@@ -1,15 +1,21 @@
 #![cfg_attr(target_arch = "wasm32", no_std)]
 
 //! `metal-smt` (`vm-smt-wasm`) — Clean-room `#![no_std]` Rust QF_BV Bit-Blaster,
-//! CDCL SAT Solver (1-UIP conflict learning + backjumping + VSIDS) and independent
-//! linear-time RUP/LRAT proof certificate verifier.
+//! CDCL SAT Solver (1-UIP conflict learning + backjumping + VSIDS + exact trail-ordered
+//! binary LRAT proof emission) and the shared `#![no_std]` `#![forbid(unsafe_code)]`
+//! `stage0-lrat-check` linear-time `O(|P|)` proof verifier kernel.
 //!
 //! Zero external crates, zero heap allocation (fixed static arenas), compiles natively
 //! (for unit testing) and to `wasm32-unknown-unknown` (`+simd128`) for in-browser
-//! independent verification.
+//! independent verification using the exact same TCB proof kernel as bare-metal `Stage-0`.
 
+use core::mem::MaybeUninit;
 #[cfg(target_arch = "wasm32")]
 use core::panic::PanicInfo;
+
+use stage0_lrat_check::{
+    LratScratch, StepKind, encode_lrat_step, verify_lrat_binary_with_scratch,
+};
 
 #[cfg(target_arch = "wasm32")]
 #[panic_handler]
@@ -18,13 +24,12 @@ fn panic(_info: &PanicInfo) -> ! {
 }
 
 // ---------------------------------------------------------------------------
-// Fixed Static Arenas (Zero Heap Allocation)
+// Fixed Static Arenas (Zero Heap Allocation, Zero .data Bloat)
 // ---------------------------------------------------------------------------
 const MAX_VARS: usize = 1024;
 const MAX_CLAUSES: usize = 6144;
 const MAX_LIT_POOL: usize = 24576;
-const MAX_PROOF_STEPS: usize = 2048;
-const MAX_PROOF_LITS: usize = 12288;
+const MAX_PROOF_BYTES: usize = 131_072;
 
 // Literal encoding: var in 1..MAX_VARS, lit = (var << 1) | neg_bit (0=pos, 1=neg)
 type Lit = u32;
@@ -63,8 +68,8 @@ pub struct SmtResult {
     pub propagations: u32,       // Total BCP unit propagations
     pub conflicts: u32,          // Total CDCL 1-UIP conflicts analyzed
     pub learned_clauses: u32,    // Total 1-UIP clauses learned
-    pub lrat_steps: u32,         // Total RUP/LRAT proof derivation steps emitted
-    pub lrat_verified: u32,      // 1 if independent linear RUP/LRAT kernel verified empty clause □
+    pub lrat_steps: u32,         // Total LRAT proof derivation steps emitted
+    pub lrat_verified: u32,      // 1 if shared stage0-lrat-check kernel verified empty clause □
     pub properties_checked: u32, // Number of QF_BV hardware properties checked (up to 5)
     pub cex_pkt_len: u32,        // SAT model: concrete breaking pkt_len
     pub cex_rx_offset: u32,      // SAT model: concrete breaking rx_offset
@@ -105,7 +110,6 @@ impl SmtResult {
 }
 
 // Compact preview buffer of real CNF clauses & LRAT proof steps for UI inspection:
-// Each record is 4 x u32: [kind (1=CNF_CLAUSE, 2=LRAT_LEARN, 3=LRAT_EMPTY), id, lit0_signed, lit1_signed]
 const MAX_PREVIEW_RECORDS: usize = 64;
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -132,7 +136,7 @@ impl TraceRecord {
 }
 
 // ---------------------------------------------------------------------------
-// Clean-Room CDCL SAT Solver + RUP/LRAT Proof Recorder
+// Clean-Room CDCL SAT Solver + Exact Binary LRAT Proof Recorder
 // ---------------------------------------------------------------------------
 struct CdclSolver {
     num_vars: usize,
@@ -147,26 +151,29 @@ struct CdclSolver {
     // Assignment state: 0 = unassigned, 1 = true, 2 = false
     val: [u8; MAX_VARS],
     level: [u16; MAX_VARS],
-    reason: [u32; MAX_VARS], // clause idx or u32::MAX if decision
+    reason: [u32; MAX_VARS], // 0-based clause idx or u32::MAX if decision
+    trail_pos: [u16; MAX_VARS],
 
     // Trail
     trail: [Lit; MAX_VARS],
     trail_len: usize,
     trail_lim: [u16; MAX_VARS],
-    qhead: usize,
     cur_level: u16,
 
-    // VSIDS variable activity (integer scaled)
+    // VSIDS variable activity (integer scaled) & conflict analysis scratch
     activity: [u32; MAX_VARS],
     seen: [bool; MAX_VARS],
+    in_resolved: [bool; MAX_VARS],
+    resolved_vars: [u16; MAX_VARS],
+    l0_stack: [u16; MAX_VARS],
     learnt_buf: [Lit; MAX_VARS],
+    dimacs_buf: [i32; MAX_VARS],
+    hint_buf: [u32; MAX_VARS + 2],
 
-    // RUP/LRAT proof steps (flat learned clauses in derivation order)
-    proof_lits: [Lit; MAX_PROOF_LITS],
-    proof_lit_top: usize,
-    proof_off: [u32; MAX_PROOF_STEPS],
-    proof_len: [u16; MAX_PROOF_STEPS],
+    // Binary LRAT wire stream stats (bytes live in static `LRAT_PROOF_BYTES`)
+    proof_byte_len: usize,
     proof_count: usize,
+    proof_overflow: bool,
 
     // Stats
     decisions: u32,
@@ -192,19 +199,22 @@ impl CdclSolver {
             val: [0; MAX_VARS],
             level: [0; MAX_VARS],
             reason: [u32::MAX; MAX_VARS],
+            trail_pos: [0; MAX_VARS],
             trail: [0; MAX_VARS],
             trail_len: 0,
             trail_lim: [0; MAX_VARS],
-            qhead: 0,
             cur_level: 0,
             activity: [0; MAX_VARS],
             seen: [false; MAX_VARS],
+            in_resolved: [false; MAX_VARS],
+            resolved_vars: [0; MAX_VARS],
+            l0_stack: [0; MAX_VARS],
             learnt_buf: [0; MAX_VARS],
-            proof_lits: [0; MAX_PROOF_LITS],
-            proof_lit_top: 0,
-            proof_off: [0; MAX_PROOF_STEPS],
-            proof_len: [0; MAX_PROOF_STEPS],
+            dimacs_buf: [0; MAX_VARS],
+            hint_buf: [0; MAX_VARS + 2],
+            proof_byte_len: 0,
             proof_count: 0,
+            proof_overflow: false,
             decisions: 0,
             propagations: 0,
             conflicts: 0,
@@ -220,10 +230,10 @@ impl CdclSolver {
         self.num_clauses = 0;
         self.orig_clauses = 0;
         self.trail_len = 0;
-        self.qhead = 0;
         self.cur_level = 0;
-        self.proof_lit_top = 0;
+        self.proof_byte_len = 0;
         self.proof_count = 0;
+        self.proof_overflow = false;
         self.decisions = 0;
         self.propagations = 0;
         self.conflicts = 0;
@@ -234,8 +244,10 @@ impl CdclSolver {
             self.val[i] = 0;
             self.level[i] = 0;
             self.reason[i] = u32::MAX;
+            self.trail_pos[i] = 0;
             self.activity[i] = 0;
             self.seen[i] = false;
+            self.in_resolved[i] = false;
             i += 1;
         }
     }
@@ -248,6 +260,7 @@ impl CdclSolver {
             self.val[v] = 0;
             self.level[v] = 0;
             self.reason[v] = u32::MAX;
+            self.trail_pos[v] = 0;
             // Higher activity on earlier/MSB variables gives fast bitvector propagation
             self.activity[v] = (MAX_VARS - v) as u32;
         }
@@ -260,22 +273,26 @@ impl CdclSolver {
         if lit_is_neg(l) { -v } else { v }
     }
 
-    fn push_preview(&mut self, kind: u32, cid: u32, slice: &[Lit]) {
+    fn push_preview_raw(&mut self, kind: u32, cid: u32, a: i32, b: i32, c: i32, width: u32) {
         if self.preview_len >= MAX_PREVIEW_RECORDS {
             return;
         }
-        let a = if !slice.is_empty() { Self::lit_to_dimacs(slice[0]) } else { 0 };
-        let b = if slice.len() > 1 { Self::lit_to_dimacs(slice[1]) } else { 0 };
-        let c = if slice.len() > 2 { Self::lit_to_dimacs(slice[2]) } else { 0 };
         self.preview[self.preview_len] = TraceRecord {
             kind,
             clause_id: cid,
             lit_a: a,
             lit_b: b,
             lit_c: c,
-            width: slice.len() as u32,
+            width,
         };
         self.preview_len += 1;
+    }
+
+    fn push_preview(&mut self, kind: u32, cid: u32, slice: &[Lit]) {
+        let a = if !slice.is_empty() { Self::lit_to_dimacs(slice[0]) } else { 0 };
+        let b = if slice.len() > 1 { Self::lit_to_dimacs(slice[1]) } else { 0 };
+        let c = if slice.len() > 2 { Self::lit_to_dimacs(slice[2]) } else { 0 };
+        self.push_preview_raw(kind, cid, a, b, c, slice.len() as u32);
     }
 
     fn add_clause(&mut self, c: &[Lit]) -> Option<usize> {
@@ -298,21 +315,57 @@ impl CdclSolver {
         Some(cid)
     }
 
-    fn record_proof_clause(&mut self, c: &[Lit], is_empty: bool) {
-        if self.proof_count >= MAX_PROOF_STEPS || self.proof_lit_top + c.len() > MAX_PROOF_LITS {
-            return;
+    fn add_learnt_clause(&mut self, llen: usize) -> Option<usize> {
+        if self.num_clauses >= MAX_CLAUSES || self.lit_top + llen > MAX_LIT_POOL {
+            return None;
         }
-        let pid = self.proof_count;
-        self.proof_off[pid] = self.proof_lit_top as u32;
-        self.proof_len[pid] = c.len() as u16;
+        let cid = self.num_clauses;
+        self.cl_off[cid] = self.lit_top as u32;
+        self.cl_len[cid] = llen as u16;
         let mut i = 0;
-        while i < c.len() {
-            self.proof_lits[self.proof_lit_top] = c[i];
-            self.proof_lit_top += 1;
+        while i < llen {
+            self.lits[self.lit_top] = self.learnt_buf[i];
+            self.lit_top += 1;
             i += 1;
         }
-        self.proof_count += 1;
-        self.push_preview(if is_empty { 3 } else { 2 }, (self.num_clauses + 1) as u32, c);
+        self.num_clauses += 1;
+        Some(cid)
+    }
+
+    /// Encode one LRAT `Add` derivation step with exact trail-ordered RUP hints directly
+    /// into the compact binary LRAT wire buffer (`stage0_lrat_check::encode_lrat_step`).
+    fn record_lrat_step(&mut self, id: u32, llen: usize, hint_len: usize, is_empty: bool) {
+        if self.proof_overflow {
+            return;
+        }
+        let mut i = 0;
+        while i < llen {
+            self.dimacs_buf[i] = Self::lit_to_dimacs(self.learnt_buf[i]);
+            i += 1;
+        }
+        let step = StepKind::Add {
+            id,
+            lits: &self.dimacs_buf[..llen],
+            hints: &self.hint_buf[..hint_len],
+        };
+        let wrote = unsafe {
+            let buf = &mut *core::ptr::addr_of_mut!(LRAT_PROOF_BYTES);
+            encode_lrat_step(&step, &mut buf[self.proof_byte_len..])
+        };
+        match wrote {
+            Ok(n) => {
+                self.proof_byte_len += n;
+                self.proof_count += 1;
+            }
+            Err(_) => {
+                self.proof_overflow = true;
+            }
+        }
+        let a = if !is_empty && llen > 0 { self.dimacs_buf[0] } else { 0 };
+        let b = if !is_empty && llen > 1 { self.dimacs_buf[1] } else { 0 };
+        let c = if !is_empty && llen > 2 { self.dimacs_buf[2] } else { 0 };
+        let width = if is_empty { 0 } else { llen as u32 };
+        self.push_preview_raw(if is_empty { 3 } else { 2 }, id, a, b, c, width);
     }
 
     #[inline(always)]
@@ -340,6 +393,7 @@ impl CdclSolver {
         self.val[v] = if lit_is_neg(l) { 2 } else { 1 };
         self.level[v] = self.cur_level;
         self.reason[v] = reason;
+        self.trail_pos[v] = self.trail_len as u16;
         self.trail[self.trail_len] = l;
         self.trail_len += 1;
         true
@@ -356,8 +410,8 @@ impl CdclSolver {
             self.val[v] = 0;
             self.level[v] = 0;
             self.reason[v] = u32::MAX;
+            self.trail_pos[v] = 0;
         }
-        self.qhead = self.trail_len;
         self.cur_level = target_level;
     }
 
@@ -409,17 +463,101 @@ impl CdclSolver {
         }
     }
 
-    /// 1-UIP Conflict Analysis -> returns (learnt_len, backjump_level)
-    fn analyze(&mut self, mut confl_cid: usize) -> (usize, u16) {
+    /// Transitively close all level-0 variables pushed onto `l0_stack[0..l0_top]`
+    /// along their level-0 reason chains into `resolved_vars[resolved_len..]`.
+    fn close_level0_reasons(&mut self, mut l0_top: usize, mut resolved_len: usize) -> usize {
+        while l0_top > 0 {
+            l0_top -= 1;
+            let v = self.l0_stack[l0_top] as usize;
+            self.resolved_vars[resolved_len] = v as u16;
+            resolved_len += 1;
+            let r = self.reason[v];
+            if r != u32::MAX {
+                let roff = self.cl_off[r as usize] as usize;
+                let rlen = self.cl_len[r as usize] as usize;
+                let mut k = 0;
+                while k < rlen {
+                    let qv = lit_var(self.lits[roff + k]);
+                    if !self.in_resolved[qv] {
+                        self.in_resolved[qv] = true;
+                        self.l0_stack[l0_top] = qv as u16;
+                        l0_top += 1;
+                    }
+                    k += 1;
+                }
+            }
+        }
+        resolved_len
+    }
+
+    /// Sort `resolved_vars[0..resolved_len]` by strictly ascending `trail_pos` and populate
+    /// `hint_buf` with exact forward-trail 1-based LRAT clause IDs ending with `orig_confl_cid + 1`.
+    fn build_sorted_hints(&mut self, resolved_len: usize, orig_confl_cid: usize) -> usize {
+        let mut i = 1;
+        while i < resolved_len {
+            let key = self.resolved_vars[i];
+            let key_pos = self.trail_pos[key as usize];
+            let mut j = i;
+            while j > 0 && self.trail_pos[self.resolved_vars[j - 1] as usize] > key_pos {
+                self.resolved_vars[j] = self.resolved_vars[j - 1];
+                j -= 1;
+            }
+            self.resolved_vars[j] = key;
+            i += 1;
+        }
+        let mut hint_len = 0usize;
+        let mut k = 0;
+        while k < resolved_len {
+            let v = self.resolved_vars[k] as usize;
+            let r = self.reason[v];
+            self.hint_buf[hint_len] = r + 1;
+            hint_len += 1;
+            k += 1;
+        }
+        self.hint_buf[hint_len] = (orig_confl_cid as u32) + 1;
+        hint_len + 1
+    }
+
+    /// Root-level (level 0) conflict analysis -> populates `hint_buf` for empty clause `□`.
+    fn analyze_root_conflict(&mut self, orig_confl_cid: usize) -> usize {
+        let mut v = 1;
+        while v <= self.num_vars {
+            self.in_resolved[v] = false;
+            v += 1;
+        }
+        let mut l0_top = 0usize;
+        let off = self.cl_off[orig_confl_cid] as usize;
+        let len = self.cl_len[orig_confl_cid] as usize;
+        let mut j = 0;
+        while j < len {
+            let qv = lit_var(self.lits[off + j]);
+            if !self.in_resolved[qv] {
+                self.in_resolved[qv] = true;
+                self.l0_stack[l0_top] = qv as u16;
+                l0_top += 1;
+            }
+            j += 1;
+        }
+        let resolved_len = self.close_level0_reasons(l0_top, 0);
+        self.build_sorted_hints(resolved_len, orig_confl_cid)
+    }
+
+    /// 1-UIP Conflict Analysis with exact trail-ordered LRAT RUP hint recording.
+    /// Returns `(learnt_len, backjump_level, hint_len)`.
+    fn analyze(&mut self, orig_confl_cid: usize) -> (usize, u16, usize) {
         let mut learnt_len = 1usize; // slot 0 reserved for 1-UIP asserting literal
         let mut path_c = 0usize;
-        let mut p: Lit = u32::MAX;
+        let mut p_var = 0usize;
         let mut idx = self.trail_len;
+        let mut confl_cid = orig_confl_cid;
+        let mut resolved_len = 0usize;
+        let mut l0_top = 0usize;
 
-        // Clear seen flags
+        // Clear seen & in_resolved flags
         let mut v = 1;
         while v <= self.num_vars {
             self.seen[v] = false;
+            self.in_resolved[v] = false;
             v += 1;
         }
 
@@ -429,43 +567,59 @@ impl CdclSolver {
             let mut j = 0;
             while j < len {
                 let q = self.lits[off + j];
-                if q != p {
-                    let qv = lit_var(q);
-                    if !self.seen[qv] && self.level[qv] > 0 {
-                        self.seen[qv] = true;
-                        self.activity[qv] = self.activity[qv].saturating_add(64);
-                        if self.level[qv] == self.cur_level {
-                            path_c += 1;
-                        } else {
-                            self.learnt_buf[learnt_len] = q;
-                            learnt_len += 1;
-                        }
+                let qv = lit_var(q);
+                if qv != p_var && !self.seen[qv] {
+                    self.seen[qv] = true;
+                    self.activity[qv] = self.activity[qv].saturating_add(64);
+                    let lv = self.level[qv];
+                    if lv == self.cur_level {
+                        path_c += 1;
+                    } else if lv > 0 {
+                        self.learnt_buf[learnt_len] = q;
+                        learnt_len += 1;
+                    } else if !self.in_resolved[qv] {
+                        self.in_resolved[qv] = true;
+                        self.l0_stack[l0_top] = qv as u16;
+                        l0_top += 1;
                     }
                 }
                 j += 1;
             }
 
             // Walk backward on trail to next seen literal at current decision level
+            let p: Lit;
             loop {
                 idx -= 1;
-                p = self.trail[idx];
-                if self.seen[lit_var(p)] {
+                let cand = self.trail[idx];
+                if self.seen[lit_var(cand)] {
+                    p = cand;
                     break;
                 }
             }
-            self.seen[lit_var(p)] = false;
+            let pv = lit_var(p);
+            self.seen[pv] = false;
             path_c -= 1;
             if path_c == 0 {
+                self.learnt_buf[0] = lit_neg(p);
                 break;
             }
-            let r = self.reason[lit_var(p)];
+            p_var = pv;
+            if !self.in_resolved[pv] {
+                self.in_resolved[pv] = true;
+                self.resolved_vars[resolved_len] = pv as u16;
+                resolved_len += 1;
+            }
+            let r = self.reason[pv];
             if r == u32::MAX {
+                self.learnt_buf[0] = lit_neg(p);
                 break;
             }
             confl_cid = r as usize;
         }
 
-        self.learnt_buf[0] = lit_neg(p);
+        // Transitively close all encountered level-0 reasons and sort hints by trail order.
+        resolved_len = self.close_level0_reasons(l0_top, resolved_len);
+        let hint_len = self.build_sorted_hints(resolved_len, orig_confl_cid);
 
         // Find highest decision level among remaining literals for non-chronological backjump
         let mut bt_level: u16 = 0;
@@ -477,7 +631,7 @@ impl CdclSolver {
             }
             k += 1;
         }
-        (learnt_len, bt_level)
+        (learnt_len, bt_level, hint_len)
     }
 
     fn pick_branch_var(&self) -> Option<usize> {
@@ -497,7 +651,7 @@ impl CdclSolver {
         if best_v == 0 { None } else { Some(best_v) }
     }
 
-    /// Solve CNF -> 0 = UNSAT, 1 = SAT, 2 = LIMIT
+    /// Solve CNF -> 0 = UNSAT (with exact binary LRAT certificate), 1 = SAT, 2 = LIMIT/ERROR
     fn solve(&mut self, max_conflicts: u32) -> u32 {
         self.orig_clauses = self.num_clauses;
 
@@ -505,7 +659,8 @@ impl CdclSolver {
         let mut i = 0;
         while i < self.num_clauses {
             if self.cl_len[i] == 0 {
-                self.record_proof_clause(&[], true);
+                self.hint_buf[0] = (i as u32) + 1;
+                self.record_lrat_step((self.num_clauses as u32) + 1, 0, 1, true);
                 return 0;
             }
             i += 1;
@@ -515,32 +670,26 @@ impl CdclSolver {
             if let Some(confl) = self.propagate() {
                 self.conflicts += 1;
                 if self.cur_level == 0 {
-                    // Derived empty clause □ at root level!
-                    self.record_proof_clause(&[], true);
+                    // Derived empty clause □ at root level with exact trail-ordered hints!
+                    let hint_len = self.analyze_root_conflict(confl);
+                    self.record_lrat_step((self.num_clauses as u32) + 1, 0, hint_len, true);
                     return 0;
                 }
                 if self.conflicts > max_conflicts {
                     return 2;
                 }
-                let (llen, bt_level) = self.analyze(confl);
+                let (llen, bt_level, hint_len) = self.analyze(confl);
                 self.backtrack(bt_level);
 
-                let mut tmp = [0u32; 64];
-                let copy_len = if llen <= 64 { llen } else { 64 };
-                let mut k = 0;
-                while k < copy_len {
-                    tmp[k] = self.learnt_buf[k];
-                    k += 1;
-                }
-                self.record_proof_clause(&tmp[..copy_len], false);
-                let new_cid = match self.add_clause(&tmp[..copy_len]) {
+                let next_id = (self.num_clauses as u32) + 1;
+                self.record_lrat_step(next_id, llen, hint_len, false);
+                let new_cid = match self.add_learnt_clause(llen) {
                     Some(id) => id as u32,
                     None => return 2,
                 };
                 self.learned += 1;
-                if !self.assign(tmp[0], new_cid) {
-                    self.record_proof_clause(&[], true);
-                    return 0;
+                if !self.assign(self.learnt_buf[0], new_cid) {
+                    return 2;
                 }
             } else {
                 match self.pick_branch_var() {
@@ -557,114 +706,67 @@ impl CdclSolver {
         }
     }
 
-    /// Independent linear-time RUP/LRAT Proof Certificate Verifier (<100 LoC Trusted Kernel).
-    /// Completely ignores solver assignments/heuristics: starts strictly from `orig_clauses`
-    /// and verifies every emitted proof clause has Reverse Unit Propagation (RUP) until `□`.
+    /// Independent `#![no_std]` `#![forbid(unsafe_code)]` linear-time `O(|P|)` LRAT Proof
+    /// Certificate Verifier backed directly by `stage0_lrat_check::verify_lrat_binary_with_scratch`.
+    /// Shares the EXACT SAME TCB proof kernel compiled into bare-metal `Stage-0` firmware.
     fn independent_lrat_verify(&self) -> bool {
-        if self.proof_count == 0 {
+        if self.proof_count == 0 || self.proof_overflow || self.proof_byte_len == 0 {
+            return false;
+        }
+        if self.num_vars >= MAX_VARS || self.orig_clauses > MAX_CLAUSES {
             return false;
         }
         unsafe {
-            let sc = &mut *core::ptr::addr_of_mut!(LRAT_SCRATCH);
-            let mut active_n = self.orig_clauses;
+            let orig_lits_buf = &mut *core::ptr::addr_of_mut!(LRAT_ORIG_LITS);
+            let mut lit_cursor = 0usize;
+            let mut c = 0usize;
+            while c < self.orig_clauses {
+                let off = self.cl_off[c] as usize;
+                let len = self.cl_len[c] as usize;
+                if lit_cursor + len > MAX_LIT_POOL {
+                    return false;
+                }
+                let mut j = 0;
+                while j < len {
+                    orig_lits_buf[lit_cursor + j] = Self::lit_to_dimacs(self.lits[off + j]);
+                    j += 1;
+                }
+                lit_cursor += len;
+                c += 1;
+            }
 
-            let mut i = 0;
+            let lits_ref: &'static [i32] = core::slice::from_raw_parts(
+                core::ptr::addr_of!(LRAT_ORIG_LITS) as *const i32,
+                lit_cursor,
+            );
+            let slices_buf = &mut *core::ptr::addr_of_mut!(LRAT_ORIG_SLICES);
+            let mut pos = 0usize;
+            let mut i = 0usize;
             while i < self.orig_clauses {
-                sc.active_off[i] = self.cl_off[i];
-                sc.active_len[i] = self.cl_len[i];
-                sc.active_is_proof[i] = false;
+                let len = self.cl_len[i] as usize;
+                slices_buf[i].write(&lits_ref[pos..pos + len]);
+                pos += len;
                 i += 1;
             }
-
-            let mut derived_empty = false;
-            let mut p = 0;
-            while p < self.proof_count {
-                let poff = self.proof_off[p] as usize;
-                let plen = self.proof_len[p] as usize;
-
-                // Clear assignment map & assume negation of proof clause p
-                let mut vi = 0;
-                while vi <= self.num_vars {
-                    sc.vmap[vi] = 0;
-                    vi += 1;
-                }
-                let mut conflict = false;
-                let mut k = 0;
-                while k < plen {
-                    let l = self.proof_lits[poff + k];
-                    let want_val = if lit_is_neg(l) { 1u8 } else { 2u8 }; // falsify l
-                    let var = lit_var(l);
-                    if sc.vmap[var] != 0 && sc.vmap[var] != want_val {
-                        conflict = true;
-                        break;
-                    }
-                    sc.vmap[var] = want_val;
-                    k += 1;
-                }
-
-                // Pure linear BCP until conflict (RUP property)
-                while !conflict {
-                    let mut changed = false;
-                    let mut c = 0;
-                    while c < active_n {
-                        let coff = sc.active_off[c] as usize;
-                        let clen = sc.active_len[c] as usize;
-                        let is_p = sc.active_is_proof[c];
-                        let mut sat = false;
-                        let mut ucnt = 0usize;
-                        let mut ulit: Lit = 0;
-
-                        let mut j = 0;
-                        while j < clen {
-                            let l = if is_p { self.proof_lits[coff + j] } else { self.lits[coff + j] };
-                            let vv = sc.vmap[lit_var(l)];
-                            let ev = if vv == 0 { 0 } else if (vv == 1) != lit_is_neg(l) { 1 } else { 2 };
-                            if ev == 1 {
-                                sat = true;
-                                break;
-                            }
-                            if ev == 0 {
-                                ucnt += 1;
-                                ulit = l;
-                                if ucnt > 1 {
-                                    break;
-                                }
-                            }
-                            j += 1;
-                        }
-                        if !sat {
-                            if ucnt == 0 {
-                                conflict = true;
-                                break;
-                            }
-                            if ucnt == 1 {
-                                sc.vmap[lit_var(ulit)] = if lit_is_neg(ulit) { 2 } else { 1 };
-                                changed = true;
-                            }
-                        }
-                        c += 1;
-                    }
-                    if !changed {
-                        break;
-                    }
-                }
-
-                if !conflict {
-                    return false; // Proof step failed RUP verification!
-                }
-                if plen == 0 {
-                    derived_empty = true;
-                    break;
-                }
-                if active_n < MAX_CLAUSES {
-                    sc.active_off[active_n] = poff as u32;
-                    sc.active_len[active_n] = plen as u16;
-                    sc.active_is_proof[active_n] = true;
-                    active_n += 1;
-                }
-                p += 1;
-            }
-            derived_empty
+            let orig_slices: &[&[i32]] = core::slice::from_raw_parts(
+                slices_buf.as_ptr() as *const &[i32],
+                self.orig_clauses,
+            );
+            let proof_bytes: &[u8] = core::slice::from_raw_parts(
+                core::ptr::addr_of!(LRAT_PROOF_BYTES) as *const u8,
+                self.proof_byte_len,
+            );
+            let mut scratch = LratScratch::new(
+                &mut *core::ptr::addr_of_mut!(LRAT_LIT_MARKS),
+                &mut *core::ptr::addr_of_mut!(LRAT_CLAUSE_DIR),
+            );
+            verify_lrat_binary_with_scratch(
+                self.num_vars as u32,
+                orig_slices,
+                proof_bytes,
+                &mut scratch,
+            )
+            .is_ok()
         }
     }
 
@@ -782,25 +884,14 @@ impl CdclSolver {
     }
 }
 
-struct LratScratch {
-    active_off: [u32; MAX_CLAUSES],
-    active_len: [u16; MAX_CLAUSES],
-    active_is_proof: [bool; MAX_CLAUSES],
-    vmap: [u8; MAX_VARS],
-}
+// Zero-initialized .bss static buffers (0 bytes in .wasm binary, zero stack bloat)
+static mut LRAT_ORIG_LITS: [i32; MAX_LIT_POOL] = [0; MAX_LIT_POOL];
+static mut LRAT_ORIG_SLICES: [MaybeUninit<&'static [i32]>; MAX_CLAUSES] =
+    [MaybeUninit::uninit(); MAX_CLAUSES];
+static mut LRAT_PROOF_BYTES: [u8; MAX_PROOF_BYTES] = [0; MAX_PROOF_BYTES];
+static mut LRAT_LIT_MARKS: [u16; 2 * (MAX_VARS + 1)] = [0; 2 * (MAX_VARS + 1)];
+static mut LRAT_CLAUSE_DIR: [u32; MAX_CLAUSES + 2] = [0; MAX_CLAUSES + 2];
 
-impl LratScratch {
-    const fn new() -> Self {
-        Self {
-            active_off: [0; MAX_CLAUSES],
-            active_len: [0; MAX_CLAUSES],
-            active_is_proof: [false; MAX_CLAUSES],
-            vmap: [0; MAX_VARS],
-        }
-    }
-}
-
-static mut LRAT_SCRATCH: LratScratch = LratScratch::new();
 static mut SOLVER: CdclSolver = CdclSolver::new();
 static mut RESULT: SmtResult = SmtResult::zero();
 
@@ -823,9 +914,9 @@ fn accum_stats(r: &mut SmtResult, s: &CdclSolver) {
 ///   flags bit 3 (0x08): has_ranking_wit   (1=safe, 0=Mutant04)
 ///   flags bit 4 (0x10): clamp_pixel_coord (1=safe, 0=Mutant05)
 ///
-/// Returns 0 if ALL 5 invariants are proved UNSAT + LRAT-verified;
+/// Returns 0 if ALL 5 invariants are proved UNSAT + verified by `stage0-lrat-check`;
 /// returns 1 if SAT (concrete breaking counterexample found);
-/// returns 2 on solver error.
+/// returns 2 on solver or proof verification error.
 #[unsafe(no_mangle)]
 pub extern "C" fn smt_solve_pcbm(
     arena_size_bytes: u32,
@@ -1113,8 +1204,8 @@ pub extern "C" fn smt_solve_pcbm(
         let oo = s.bv_ugt(16, &en, &li);
         let ba = s.tseitin_or(co, oo);
         s.add_clause(&[ba]);
-        let _ = s.solve(8192);
-        all_lrat_ok = all_lrat_ok && s.independent_lrat_verify();
+        let st_preview = s.solve(8192);
+        all_lrat_ok = all_lrat_ok && st_preview == 0 && s.independent_lrat_verify();
 
         r.status = if all_lrat_ok { 0 } else { 2 };
         r.lrat_verified = if all_lrat_ok { 1 } else { 0 };
@@ -1140,17 +1231,23 @@ pub extern "C" fn smt_preview_len() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
 
     #[test]
-    fn proves_safe_pcbm_and_kills_all_5_mutants() {
-        // All 5 safety guards enabled (0x1F) -> UNSAT + LRAT verified
+    fn proves_safe_pcbm_with_stage0_lrat_check_and_kills_all_5_mutants() {
+        let _g = TEST_LOCK.lock().unwrap();
+
+        // All 5 safety guards enabled (0x1F) -> UNSAT + verified by stage0-lrat-check
         let st = smt_solve_pcbm(262_144, 1500, 1024, 4096, 0x1F);
         assert_eq!(st, 0, "Safe PCBM must prove UNSAT");
         unsafe {
             let r = *core::ptr::addr_of!(RESULT);
-            assert_eq!(r.lrat_verified, 1, "Independent LRAT verifier must pass");
+            assert_eq!(r.lrat_verified, 1, "Shared stage0-lrat-check verifier must pass");
             assert!(r.num_clauses > 500, "Real CNF bit-blasting expected");
             assert!(r.lrat_steps >= 5, "Real LRAT proof steps expected");
+            assert!((*core::ptr::addr_of!(SOLVER)).proof_byte_len > 0);
         }
 
         // Mutant 1: drop payload clamp -> SAT (rule 1 = ARENA)
@@ -1172,5 +1269,46 @@ mod tests {
         // Mutant 5: viewport coordinate wrap -> SAT (rule 2 = FB_MMIO)
         assert_eq!(smt_solve_pcbm(262_144, 1500, 1024, 4096, 0x0F), 1);
         unsafe { assert_eq!((*core::ptr::addr_of!(RESULT)).violated_rule, 2); }
+    }
+
+    #[test]
+    fn verifies_boundary_slider_configs_and_rejects_tampered_binary_lrat() {
+        let _g = TEST_LOCK.lock().unwrap();
+
+        // Boundary safe configurations across UI slider ranges
+        for &(arena, pkt, fb, wcet) in &[
+            (32_768u32, 256u32, 256u32, 512u32),
+            (131_072, 1536, 512, 2048),
+            (262_144, 2048, 1024, 16384),
+        ] {
+            assert_eq!(
+                smt_solve_pcbm(arena, pkt, fb, wcet, 0x1F),
+                0,
+                "config ({arena}, {pkt}, {fb}, {wcet}) must prove UNSAT + stage0-lrat-check"
+            );
+            unsafe {
+                assert_eq!((*core::ptr::addr_of!(RESULT)).lrat_verified, 1);
+            }
+        }
+
+        // Dynamic overflow: 3072 B clamp exceeds 2048 B tail reserve -> SAT (ARENA)
+        assert_eq!(smt_solve_pcbm(262_144, 3072, 1024, 4096, 0x1F), 1);
+        unsafe {
+            assert_eq!((*core::ptr::addr_of!(RESULT)).violated_rule, 1);
+        }
+
+        // Soundness tamper check: corrupting the emitted binary LRAT proof stream
+        // MUST cause `stage0-lrat-check` to reject!
+        assert_eq!(smt_solve_pcbm(262_144, 1500, 1024, 4096, 0x1F), 0);
+        unsafe {
+            let s = &*core::ptr::addr_of!(SOLVER);
+            assert!(s.independent_lrat_verify(), "untampered proof must pass");
+            let buf = &mut *core::ptr::addr_of_mut!(LRAT_PROOF_BYTES);
+            buf[0] ^= 0xFF;
+            assert!(
+                !s.independent_lrat_verify(),
+                "corrupted binary LRAT tag must be rejected by stage0-lrat-check"
+            );
+        }
     }
 }

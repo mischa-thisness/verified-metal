@@ -17,7 +17,7 @@
     "test:rust:core": "cargo test --manifest-path crates/stage0-lrat-check/Cargo.toml && cargo test --manifest-path crates/metal-smt/Cargo.toml --release && cargo test --manifest-path crates/vm-pcbm-format/Cargo.toml && cargo test --manifest-path crates/vm-isa-rv64/Cargo.toml && cargo test --manifest-path crates/vmt-format/Cargo.toml && cargo test --manifest-path crates/vm-trace-learn/Cargo.toml --release && cargo test --manifest-path crates/vm-integration/Cargo.toml --release",
     "test:rust": "npm run test:rust:wasm && npm run test:rust:core",
     "test:wasm": "node --test tests/*.test.mjs",
-    "test:py": "python scripts/verify_pcbm_demo.py --self-test && python tools/vmt-qemu-capture/capture_qemu_trace.py --self-test",
+    "test:py": "python scripts/verify_pcbm_demo.py --self-test && python tools/vmt-qemu-capture/capture_qemu_trace.py --self-test && python scripts/emit_physproof_live.py --self-test",
     "check": "tsc --noEmit && node --check public/data.js && node --check public/app.js",
     "verify": "npm run test:rust && npm run build:wasm && npm run build:stage0 && npm run check && npm run test:wasm && npm run test:py",
     "dev": "wrangler dev",

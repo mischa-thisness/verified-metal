@@ -1,9 +1,9 @@
 //! Canonical `.hcd` (Hardware Contract Descriptor) data model and deterministic
 //! TOML, JSON, and `QF_ABV` SMT-LIB2 assertion exporters.
 
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use core::fmt::Write;
+use core::fmt::{self, Write};
 
 use crate::crc32::crc32_ieee;
 use crate::vmt::TargetArch;
@@ -38,6 +38,22 @@ impl HcdRegisterClass {
             Self::Doorbell => "DOORBELL",
             Self::DataFifo => "DATA_FIFO",
             Self::IommuCtrl => "IOMMU_CTRL",
+        }
+    }
+
+    /// Parses a canonical register archetype identifier.
+    #[inline]
+    pub fn from_str_name(raw: &str) -> Option<Self> {
+        match raw {
+            "UNKNOWN" => Some(Self::Unknown),
+            "CONFIG_CTRL" => Some(Self::ConfigCtrl),
+            "STATUS_POLL" => Some(Self::StatusPoll),
+            "W1C_IRQ" => Some(Self::W1cIrq),
+            "DMA_RING_BASE" => Some(Self::DmaRingBase),
+            "DOORBELL" => Some(Self::Doorbell),
+            "DATA_FIFO" => Some(Self::DataFifo),
+            "IOMMU_CTRL" => Some(Self::IommuCtrl),
+            _ => None,
         }
     }
 }
@@ -103,6 +119,20 @@ impl HcdInvariantKind {
             Self::W1cIrqAcknowledge => "W1C_IRQ_ACKNOWLEDGE",
             Self::FaultTransitionGuard => "FAULT_TRANSITION_GUARD",
             Self::BoundedStatusPoll => "BOUNDED_STATUS_POLL",
+        }
+    }
+
+    /// Parses a canonical invariant kind identifier.
+    #[inline]
+    pub fn from_str_name(raw: &str) -> Option<Self> {
+        match raw {
+            "MMIO_APERTURE_BOUND" => Some(Self::MmioApertureBound),
+            "IOMMU_DMA_CONTAINMENT" => Some(Self::IommuDmaContainment),
+            "BARRIER_BEFORE_DOORBELL" => Some(Self::BarrierBeforeDoorbell),
+            "W1C_IRQ_ACKNOWLEDGE" => Some(Self::W1cIrqAcknowledge),
+            "FAULT_TRANSITION_GUARD" => Some(Self::FaultTransitionGuard),
+            "BOUNDED_STATUS_POLL" => Some(Self::BoundedStatusPoll),
+            _ => None,
         }
     }
 }
@@ -724,4 +754,1103 @@ pub fn export_hcd_smtlib(contract: &HcdContract) -> String {
 
     out.push_str("\n(check-sat)\n");
     out
+}
+
+/// Errors raised while deserializing or verifying a canonical `.hcd` TOML contract.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HcdParseError {
+    /// Syntactically malformed section header, key-value assignment, escape sequence, or array.
+    InvalidSyntax { line: usize, message: &'static str },
+    /// Unrecognized `[section]` or `[[array_table]]` header.
+    UnknownSection { line: usize, section: String },
+    /// Unrecognized field key inside a known section.
+    UnknownField {
+        line: usize,
+        section: &'static str,
+        field: String,
+    },
+    /// Duplicate field key inside the same table or array-table element.
+    DuplicateField {
+        line: usize,
+        section: &'static str,
+        field: &'static str,
+    },
+    /// Required top-level table section was absent.
+    MissingSection(&'static str),
+    /// Required field was absent from a table or array-table element.
+    MissingField {
+        section: &'static str,
+        field: &'static str,
+    },
+    /// Field value had an invalid type, integer/hex encoding, or enum variant name.
+    InvalidValue {
+        line: usize,
+        field: &'static str,
+        message: &'static str,
+    },
+    /// `.hcd` `schema_version` does not match [`HCD_SCHEMA_VERSION`].
+    UnsupportedSchemaVersion(u32),
+    /// Declared `contract_crc32` does not match the recomputed canonical IEEE 802.3 CRC-32.
+    CrcMismatch { expected: u32, actual: u32 },
+}
+
+impl fmt::Display for HcdParseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidSyntax { line, message } => {
+                write!(f, ".hcd syntax error at line {}: {}", line, message)
+            }
+            Self::UnknownSection { line, section } => {
+                write!(f, "unknown .hcd section '{}' at line {}", section, line)
+            }
+            Self::UnknownField {
+                line,
+                section,
+                field,
+            } => {
+                write!(
+                    f,
+                    "unknown .hcd field '{}' in [{}] at line {}",
+                    field, section, line
+                )
+            }
+            Self::DuplicateField {
+                line,
+                section,
+                field,
+            } => {
+                write!(
+                    f,
+                    "duplicate .hcd field '{}' in [{}] at line {}",
+                    field, section, line
+                )
+            }
+            Self::MissingSection(section) => {
+                write!(f, "missing required .hcd section [{}]", section)
+            }
+            Self::MissingField { section, field } => {
+                write!(
+                    f,
+                    "missing required .hcd field '{}' in [{}]",
+                    field, section
+                )
+            }
+            Self::InvalidValue {
+                line,
+                field,
+                message,
+            } => {
+                write!(
+                    f,
+                    "invalid value for .hcd field '{}' at line {}: {}",
+                    field, line, message
+                )
+            }
+            Self::UnsupportedSchemaVersion(v) => {
+                write!(
+                    f,
+                    "unsupported .hcd schema_version {} (expected {})",
+                    v, HCD_SCHEMA_VERSION
+                )
+            }
+            Self::CrcMismatch { expected, actual } => {
+                write!(
+                    f,
+                    ".hcd contract_crc32 mismatch: declared={:#010x}, computed={:#010x}",
+                    expected, actual
+                )
+            }
+        }
+    }
+}
+
+impl core::error::Error for HcdParseError {}
+
+/// Strips a trailing `# ...` TOML comment while preserving `#` inside double-quoted strings.
+fn strip_toml_comment(line: &str) -> &str {
+    let mut in_string = false;
+    let mut escaped = false;
+    for (idx, ch) in line.char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+        } else if ch == '"' {
+            in_string = true;
+        } else if ch == '#' {
+            return &line[..idx];
+        }
+    }
+    line
+}
+
+fn parse_quoted_string_prefix(s: &str, line: usize) -> Result<(String, &str), HcdParseError> {
+    let bytes = s.as_bytes();
+    if bytes.first() != Some(&b'"') {
+        return Err(HcdParseError::InvalidSyntax {
+            line,
+            message: "expected opening '\"' for string literal",
+        });
+    }
+    let body = &s[1..];
+    let mut out = String::new();
+    let mut chars = body.char_indices();
+    while let Some((idx, ch)) = chars.next() {
+        match ch {
+            '"' => {
+                return Ok((out, &body[idx + 1..]));
+            }
+            '\\' => {
+                let Some((_, esc)) = chars.next() else {
+                    return Err(HcdParseError::InvalidSyntax {
+                        line,
+                        message: "unterminated escape sequence in string literal",
+                    });
+                };
+                match esc {
+                    '"' => out.push('"'),
+                    '\\' => out.push('\\'),
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    't' => out.push('\t'),
+                    'b' => out.push('\u{0008}'),
+                    'f' => out.push('\u{000C}'),
+                    'u' | 'U' => {
+                        let digits = if esc == 'u' { 4 } else { 8 };
+                        let mut code: u32 = 0;
+                        for _ in 0..digits {
+                            let Some((_, hex_ch)) = chars.next() else {
+                                return Err(HcdParseError::InvalidSyntax {
+                                    line,
+                                    message: "truncated unicode escape in string literal",
+                                });
+                            };
+                            let Some(d) = hex_ch.to_digit(16) else {
+                                return Err(HcdParseError::InvalidSyntax {
+                                    line,
+                                    message: "invalid hex digit in unicode escape",
+                                });
+                            };
+                            code = (code << 4) | d;
+                        }
+                        let Some(decoded) = char::from_u32(code) else {
+                            return Err(HcdParseError::InvalidSyntax {
+                                line,
+                                message: "invalid unicode scalar value in escape",
+                            });
+                        };
+                        out.push(decoded);
+                    }
+                    _ => {
+                        return Err(HcdParseError::InvalidSyntax {
+                            line,
+                            message: "unsupported escape sequence in string literal",
+                        });
+                    }
+                }
+            }
+            c => out.push(c),
+        }
+    }
+    Err(HcdParseError::InvalidSyntax {
+        line,
+        message: "unterminated string literal",
+    })
+}
+
+fn parse_quoted_string(
+    val: &str,
+    line: usize,
+    field: &'static str,
+) -> Result<String, HcdParseError> {
+    let trimmed = val.trim();
+    if !trimmed.starts_with('"') {
+        return Err(HcdParseError::InvalidValue {
+            line,
+            field,
+            message: "expected double-quoted string",
+        });
+    }
+    let (parsed, rest) = parse_quoted_string_prefix(trimmed, line)?;
+    if !rest.trim().is_empty() {
+        return Err(HcdParseError::InvalidSyntax {
+            line,
+            message: "unexpected trailing tokens after string literal",
+        });
+    }
+    Ok(parsed)
+}
+
+fn parse_string_array(
+    val: &str,
+    line: usize,
+    field: &'static str,
+) -> Result<Vec<String>, HcdParseError> {
+    let trimmed = val.trim();
+    let Some(mut rest) = trimmed.strip_prefix('[') else {
+        return Err(HcdParseError::InvalidValue {
+            line,
+            field,
+            message: "expected '[' for string array",
+        });
+    };
+    let mut items = Vec::new();
+    rest = rest.trim_start();
+    if let Some(after) = rest.strip_prefix(']') {
+        if !after.trim().is_empty() {
+            return Err(HcdParseError::InvalidSyntax {
+                line,
+                message: "unexpected trailing tokens after ']'",
+            });
+        }
+        return Ok(items);
+    }
+
+    loop {
+        let (item, after_str) = parse_quoted_string_prefix(rest, line)?;
+        items.push(item);
+        rest = after_str.trim_start();
+        if let Some(after_comma) = rest.strip_prefix(',') {
+            rest = after_comma.trim_start();
+            if let Some(after_end) = rest.strip_prefix(']') {
+                if !after_end.trim().is_empty() {
+                    return Err(HcdParseError::InvalidSyntax {
+                        line,
+                        message: "unexpected trailing tokens after ']'",
+                    });
+                }
+                return Ok(items);
+            }
+        } else if let Some(after_end) = rest.strip_prefix(']') {
+            if !after_end.trim().is_empty() {
+                return Err(HcdParseError::InvalidSyntax {
+                    line,
+                    message: "unexpected trailing tokens after ']'",
+                });
+            }
+            return Ok(items);
+        } else {
+            return Err(HcdParseError::InvalidSyntax {
+                line,
+                message: "expected ',' or ']' in string array",
+            });
+        }
+    }
+}
+
+fn parse_bool_val(val: &str, line: usize, field: &'static str) -> Result<bool, HcdParseError> {
+    match val.trim() {
+        "true" => Ok(true),
+        "false" => Ok(false),
+        _ => Err(HcdParseError::InvalidValue {
+            line,
+            field,
+            message: "expected boolean 'true' or 'false'",
+        }),
+    }
+}
+
+fn parse_u8_val(val: &str, line: usize, field: &'static str) -> Result<u8, HcdParseError> {
+    val.trim()
+        .parse::<u8>()
+        .map_err(|_| HcdParseError::InvalidValue {
+            line,
+            field,
+            message: "expected unsigned 8-bit decimal integer",
+        })
+}
+
+fn parse_u32_val(val: &str, line: usize, field: &'static str) -> Result<u32, HcdParseError> {
+    val.trim()
+        .parse::<u32>()
+        .map_err(|_| HcdParseError::InvalidValue {
+            line,
+            field,
+            message: "expected unsigned 32-bit decimal integer",
+        })
+}
+
+fn parse_hex_or_dec_u32(val: &str, line: usize, field: &'static str) -> Result<u32, HcdParseError> {
+    let trimmed = val.trim();
+    let owned: String;
+    let raw = if trimmed.starts_with('"') {
+        owned = parse_quoted_string(trimmed, line, field)?;
+        owned.as_str()
+    } else {
+        trimmed
+    };
+    let parsed = if let Some(hex) = raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")) {
+        u32::from_str_radix(hex, 16)
+    } else {
+        raw.parse::<u32>()
+    };
+    parsed.map_err(|_| HcdParseError::InvalidValue {
+        line,
+        field,
+        message: "expected 32-bit hex (\"0x...\") or decimal integer",
+    })
+}
+
+fn parse_hex_or_dec_u64(val: &str, line: usize, field: &'static str) -> Result<u64, HcdParseError> {
+    let trimmed = val.trim();
+    let owned: String;
+    let raw = if trimmed.starts_with('"') {
+        owned = parse_quoted_string(trimmed, line, field)?;
+        owned.as_str()
+    } else {
+        trimmed
+    };
+    let parsed = if let Some(hex) = raw.strip_prefix("0x").or_else(|| raw.strip_prefix("0X")) {
+        u64::from_str_radix(hex, 16)
+    } else {
+        raw.parse::<u64>()
+    };
+    parsed.map_err(|_| HcdParseError::InvalidValue {
+        line,
+        field,
+        message: "expected 64-bit hex (\"0x...\") or decimal integer",
+    })
+}
+
+fn set_once<T>(
+    slot: &mut Option<T>,
+    value: T,
+    line: usize,
+    section: &'static str,
+    field: &'static str,
+) -> Result<(), HcdParseError> {
+    if slot.is_some() {
+        return Err(HcdParseError::DuplicateField {
+            line,
+            section,
+            field,
+        });
+    }
+    *slot = Some(value);
+    Ok(())
+}
+
+fn require_field<T>(
+    slot: Option<T>,
+    section: &'static str,
+    field: &'static str,
+) -> Result<T, HcdParseError> {
+    slot.ok_or(HcdParseError::MissingField { section, field })
+}
+
+#[derive(Default)]
+struct ContractSectionBuilder {
+    schema_version: Option<u32>,
+    device_id: Option<String>,
+    compatible: Option<String>,
+    target_arch: Option<TargetArch>,
+    initial_state: Option<u32>,
+    state_count: Option<u32>,
+    contract_crc32: Option<u32>,
+}
+
+#[derive(Default)]
+struct AperturesSectionBuilder {
+    mmio_base: Option<u64>,
+    mmio_size: Option<u64>,
+    iommu_aperture_base: Option<u64>,
+    iommu_aperture_size: Option<u64>,
+    stage0_monitor_base: Option<u64>,
+    stage0_monitor_size: Option<u64>,
+}
+
+#[derive(Default)]
+struct StateBuilder {
+    id: Option<u32>,
+    label: Option<String>,
+    access_sequence: Option<Vec<String>>,
+    is_initial: Option<bool>,
+    is_fault: Option<bool>,
+}
+
+impl StateBuilder {
+    fn finish(self) -> Result<HcdState, HcdParseError> {
+        Ok(HcdState {
+            id: require_field(self.id, "states", "id")?,
+            label: require_field(self.label, "states", "label")?,
+            access_sequence: require_field(self.access_sequence, "states", "access_sequence")?,
+            is_initial: require_field(self.is_initial, "states", "is_initial")?,
+            is_fault: require_field(self.is_fault, "states", "is_fault")?,
+        })
+    }
+}
+
+#[derive(Default)]
+struct RegisterBuilder {
+    name: Option<String>,
+    phys_addr: Option<u64>,
+    offset: Option<u64>,
+    width_bytes: Option<u8>,
+    class: Option<HcdRegisterClass>,
+    readable: Option<bool>,
+    writable: Option<bool>,
+    requires_pre_barrier: Option<bool>,
+    requires_iommu_lock: Option<bool>,
+    confidence_pct: Option<u8>,
+}
+
+impl RegisterBuilder {
+    fn finish(self) -> Result<HcdRegister, HcdParseError> {
+        Ok(HcdRegister {
+            name: require_field(self.name, "registers", "name")?,
+            phys_addr: require_field(self.phys_addr, "registers", "phys_addr")?,
+            offset: require_field(self.offset, "registers", "offset")?,
+            width_bytes: require_field(self.width_bytes, "registers", "width_bytes")?,
+            class: require_field(self.class, "registers", "class")?,
+            readable: require_field(self.readable, "registers", "readable")?,
+            writable: require_field(self.writable, "registers", "writable")?,
+            requires_pre_barrier: require_field(
+                self.requires_pre_barrier,
+                "registers",
+                "requires_pre_barrier",
+            )?,
+            requires_iommu_lock: require_field(
+                self.requires_iommu_lock,
+                "registers",
+                "requires_iommu_lock",
+            )?,
+            confidence_pct: require_field(self.confidence_pct, "registers", "confidence_pct")?,
+        })
+    }
+}
+
+#[derive(Default)]
+struct TransitionBuilder {
+    from_state: Option<u32>,
+    from_label: Option<String>,
+    input_symbol: Option<String>,
+    output_symbol: Option<String>,
+    to_state: Option<u32>,
+    to_label: Option<String>,
+    is_fault: Option<bool>,
+    requires_barrier: Option<bool>,
+    requires_iommu_lock: Option<bool>,
+}
+
+impl TransitionBuilder {
+    fn finish(self) -> Result<HcdTransition, HcdParseError> {
+        Ok(HcdTransition {
+            from_state: require_field(self.from_state, "transitions", "from_state")?,
+            from_label: require_field(self.from_label, "transitions", "from_label")?,
+            input_symbol: require_field(self.input_symbol, "transitions", "input_symbol")?,
+            output_symbol: require_field(self.output_symbol, "transitions", "output_symbol")?,
+            to_state: require_field(self.to_state, "transitions", "to_state")?,
+            to_label: require_field(self.to_label, "transitions", "to_label")?,
+            is_fault: require_field(self.is_fault, "transitions", "is_fault")?,
+            requires_barrier: require_field(
+                self.requires_barrier,
+                "transitions",
+                "requires_barrier",
+            )?,
+            requires_iommu_lock: require_field(
+                self.requires_iommu_lock,
+                "transitions",
+                "requires_iommu_lock",
+            )?,
+        })
+    }
+}
+
+#[derive(Default)]
+struct InvariantBuilder {
+    id: Option<String>,
+    kind: Option<HcdInvariantKind>,
+    description: Option<String>,
+    smt_assertion: Option<String>,
+}
+
+impl InvariantBuilder {
+    fn finish(self) -> Result<HcdInvariant, HcdParseError> {
+        Ok(HcdInvariant {
+            id: require_field(self.id, "invariants", "id")?,
+            kind: require_field(self.kind, "invariants", "kind")?,
+            description: require_field(self.description, "invariants", "description")?,
+            smt_assertion: require_field(self.smt_assertion, "invariants", "smt_assertion")?,
+        })
+    }
+}
+
+enum ActiveSection {
+    None,
+    Contract,
+    Apertures,
+    State(StateBuilder),
+    Register(RegisterBuilder),
+    Transition(TransitionBuilder),
+    Invariant(InvariantBuilder),
+}
+
+fn flush_active_section(
+    active: ActiveSection,
+    states: &mut Vec<HcdState>,
+    registers: &mut Vec<HcdRegister>,
+    transitions: &mut Vec<HcdTransition>,
+    invariants: &mut Vec<HcdInvariant>,
+) -> Result<(), HcdParseError> {
+    match active {
+        ActiveSection::None | ActiveSection::Contract | ActiveSection::Apertures => Ok(()),
+        ActiveSection::State(b) => {
+            states.push(b.finish()?);
+            Ok(())
+        }
+        ActiveSection::Register(b) => {
+            registers.push(b.finish()?);
+            Ok(())
+        }
+        ActiveSection::Transition(b) => {
+            transitions.push(b.finish()?);
+            Ok(())
+        }
+        ActiveSection::Invariant(b) => {
+            invariants.push(b.finish()?);
+            Ok(())
+        }
+    }
+}
+
+/// Deserializes and integrity-verifies a canonical `.hcd` TOML document emitted by
+/// [`export_hcd_toml`].
+///
+/// Validates all required sections (`[contract]`, `[apertures]`, `[[states]]`, `[[registers]]`,
+/// `[[transitions]]`, `[[invariants]]`), enforces [`HCD_SCHEMA_VERSION`], and recomputes the
+/// IEEE 802.3 CRC-32 over the canonical body, returning [`HcdParseError::CrcMismatch`] if any
+/// field or checksum byte was tampered with.
+pub fn parse_hcd_toml(text: &str) -> Result<HcdContract, HcdParseError> {
+    let mut seen_contract = false;
+    let mut seen_apertures = false;
+    let mut contract_b = ContractSectionBuilder::default();
+    let mut apertures_b = AperturesSectionBuilder::default();
+    let mut states: Vec<HcdState> = Vec::new();
+    let mut registers: Vec<HcdRegister> = Vec::new();
+    let mut transitions: Vec<HcdTransition> = Vec::new();
+    let mut invariants: Vec<HcdInvariant> = Vec::new();
+    let mut active = ActiveSection::None;
+
+    for (idx, raw_line) in text.lines().enumerate() {
+        let line_no = idx + 1;
+        let cleaned = strip_toml_comment(raw_line).trim();
+        if cleaned.is_empty() {
+            continue;
+        }
+
+        if cleaned.starts_with('[') {
+            flush_active_section(
+                active,
+                &mut states,
+                &mut registers,
+                &mut transitions,
+                &mut invariants,
+            )?;
+
+            if let Some(inner) = cleaned.strip_prefix("[[").and_then(|s| s.strip_suffix("]]")) {
+                let sec = inner.trim();
+                active = match sec {
+                    "states" => ActiveSection::State(StateBuilder::default()),
+                    "registers" => ActiveSection::Register(RegisterBuilder::default()),
+                    "transitions" => ActiveSection::Transition(TransitionBuilder::default()),
+                    "invariants" => ActiveSection::Invariant(InvariantBuilder::default()),
+                    _ => {
+                        return Err(HcdParseError::UnknownSection {
+                            line: line_no,
+                            section: sec.to_string(),
+                        });
+                    }
+                };
+            } else if let Some(inner) = cleaned.strip_prefix('[').and_then(|s| s.strip_suffix(']'))
+            {
+                let sec = inner.trim();
+                active = match sec {
+                    "contract" => {
+                        if seen_contract {
+                            return Err(HcdParseError::InvalidSyntax {
+                                line: line_no,
+                                message: "duplicate [contract] section",
+                            });
+                        }
+                        seen_contract = true;
+                        ActiveSection::Contract
+                    }
+                    "apertures" => {
+                        if seen_apertures {
+                            return Err(HcdParseError::InvalidSyntax {
+                                line: line_no,
+                                message: "duplicate [apertures] section",
+                            });
+                        }
+                        seen_apertures = true;
+                        ActiveSection::Apertures
+                    }
+                    _ => {
+                        return Err(HcdParseError::UnknownSection {
+                            line: line_no,
+                            section: sec.to_string(),
+                        });
+                    }
+                };
+            } else {
+                return Err(HcdParseError::InvalidSyntax {
+                    line: line_no,
+                    message: "malformed section header",
+                });
+            }
+            continue;
+        }
+
+        let Some((key_raw, val_raw)) = cleaned.split_once('=') else {
+            return Err(HcdParseError::InvalidSyntax {
+                line: line_no,
+                message: "expected 'key = value' assignment",
+            });
+        };
+        let key = key_raw.trim();
+        let val = val_raw.trim();
+        if key.is_empty() || val.is_empty() {
+            return Err(HcdParseError::InvalidSyntax {
+                line: line_no,
+                message: "empty key or value in assignment",
+            });
+        }
+
+        match &mut active {
+            ActiveSection::None => {
+                return Err(HcdParseError::InvalidSyntax {
+                    line: line_no,
+                    message: "key-value assignment outside of any section",
+                });
+            }
+            ActiveSection::Contract => match key {
+                "schema_version" => set_once(
+                    &mut contract_b.schema_version,
+                    parse_u32_val(val, line_no, "schema_version")?,
+                    line_no,
+                    "contract",
+                    "schema_version",
+                )?,
+                "device_id" => set_once(
+                    &mut contract_b.device_id,
+                    parse_quoted_string(val, line_no, "device_id")?,
+                    line_no,
+                    "contract",
+                    "device_id",
+                )?,
+                "compatible" => set_once(
+                    &mut contract_b.compatible,
+                    parse_quoted_string(val, line_no, "compatible")?,
+                    line_no,
+                    "contract",
+                    "compatible",
+                )?,
+                "target_arch" => {
+                    let s = parse_quoted_string(val, line_no, "target_arch")?;
+                    let arch = TargetArch::from_str_name(&s).ok_or(HcdParseError::InvalidValue {
+                        line: line_no,
+                        field: "target_arch",
+                        message: "expected \"x86_64\", \"AArch64\", or \"RV64GC\"",
+                    })?;
+                    set_once(
+                        &mut contract_b.target_arch,
+                        arch,
+                        line_no,
+                        "contract",
+                        "target_arch",
+                    )?;
+                }
+                "initial_state" => set_once(
+                    &mut contract_b.initial_state,
+                    parse_u32_val(val, line_no, "initial_state")?,
+                    line_no,
+                    "contract",
+                    "initial_state",
+                )?,
+                "state_count" => set_once(
+                    &mut contract_b.state_count,
+                    parse_u32_val(val, line_no, "state_count")?,
+                    line_no,
+                    "contract",
+                    "state_count",
+                )?,
+                "contract_crc32" => set_once(
+                    &mut contract_b.contract_crc32,
+                    parse_hex_or_dec_u32(val, line_no, "contract_crc32")?,
+                    line_no,
+                    "contract",
+                    "contract_crc32",
+                )?,
+                other => {
+                    return Err(HcdParseError::UnknownField {
+                        line: line_no,
+                        section: "contract",
+                        field: other.to_string(),
+                    });
+                }
+            },
+            ActiveSection::Apertures => match key {
+                "mmio_base" => set_once(
+                    &mut apertures_b.mmio_base,
+                    parse_hex_or_dec_u64(val, line_no, "mmio_base")?,
+                    line_no,
+                    "apertures",
+                    "mmio_base",
+                )?,
+                "mmio_size" => set_once(
+                    &mut apertures_b.mmio_size,
+                    parse_hex_or_dec_u64(val, line_no, "mmio_size")?,
+                    line_no,
+                    "apertures",
+                    "mmio_size",
+                )?,
+                "iommu_aperture_base" => set_once(
+                    &mut apertures_b.iommu_aperture_base,
+                    parse_hex_or_dec_u64(val, line_no, "iommu_aperture_base")?,
+                    line_no,
+                    "apertures",
+                    "iommu_aperture_base",
+                )?,
+                "iommu_aperture_size" => set_once(
+                    &mut apertures_b.iommu_aperture_size,
+                    parse_hex_or_dec_u64(val, line_no, "iommu_aperture_size")?,
+                    line_no,
+                    "apertures",
+                    "iommu_aperture_size",
+                )?,
+                "stage0_monitor_base" => set_once(
+                    &mut apertures_b.stage0_monitor_base,
+                    parse_hex_or_dec_u64(val, line_no, "stage0_monitor_base")?,
+                    line_no,
+                    "apertures",
+                    "stage0_monitor_base",
+                )?,
+                "stage0_monitor_size" => set_once(
+                    &mut apertures_b.stage0_monitor_size,
+                    parse_hex_or_dec_u64(val, line_no, "stage0_monitor_size")?,
+                    line_no,
+                    "apertures",
+                    "stage0_monitor_size",
+                )?,
+                other => {
+                    return Err(HcdParseError::UnknownField {
+                        line: line_no,
+                        section: "apertures",
+                        field: other.to_string(),
+                    });
+                }
+            },
+            ActiveSection::State(b) => match key {
+                "id" => set_once(
+                    &mut b.id,
+                    parse_u32_val(val, line_no, "id")?,
+                    line_no,
+                    "states",
+                    "id",
+                )?,
+                "label" => set_once(
+                    &mut b.label,
+                    parse_quoted_string(val, line_no, "label")?,
+                    line_no,
+                    "states",
+                    "label",
+                )?,
+                "is_initial" => set_once(
+                    &mut b.is_initial,
+                    parse_bool_val(val, line_no, "is_initial")?,
+                    line_no,
+                    "states",
+                    "is_initial",
+                )?,
+                "is_fault" => set_once(
+                    &mut b.is_fault,
+                    parse_bool_val(val, line_no, "is_fault")?,
+                    line_no,
+                    "states",
+                    "is_fault",
+                )?,
+                "access_sequence" => set_once(
+                    &mut b.access_sequence,
+                    parse_string_array(val, line_no, "access_sequence")?,
+                    line_no,
+                    "states",
+                    "access_sequence",
+                )?,
+                other => {
+                    return Err(HcdParseError::UnknownField {
+                        line: line_no,
+                        section: "states",
+                        field: other.to_string(),
+                    });
+                }
+            },
+            ActiveSection::Register(b) => match key {
+                "name" => set_once(
+                    &mut b.name,
+                    parse_quoted_string(val, line_no, "name")?,
+                    line_no,
+                    "registers",
+                    "name",
+                )?,
+                "phys_addr" => set_once(
+                    &mut b.phys_addr,
+                    parse_hex_or_dec_u64(val, line_no, "phys_addr")?,
+                    line_no,
+                    "registers",
+                    "phys_addr",
+                )?,
+                "offset" => set_once(
+                    &mut b.offset,
+                    parse_hex_or_dec_u64(val, line_no, "offset")?,
+                    line_no,
+                    "registers",
+                    "offset",
+                )?,
+                "width_bytes" => set_once(
+                    &mut b.width_bytes,
+                    parse_u8_val(val, line_no, "width_bytes")?,
+                    line_no,
+                    "registers",
+                    "width_bytes",
+                )?,
+                "class" => {
+                    let s = parse_quoted_string(val, line_no, "class")?;
+                    let cls =
+                        HcdRegisterClass::from_str_name(&s).ok_or(HcdParseError::InvalidValue {
+                            line: line_no,
+                            field: "class",
+                            message: "unknown HcdRegisterClass variant",
+                        })?;
+                    set_once(&mut b.class, cls, line_no, "registers", "class")?;
+                }
+                "readable" => set_once(
+                    &mut b.readable,
+                    parse_bool_val(val, line_no, "readable")?,
+                    line_no,
+                    "registers",
+                    "readable",
+                )?,
+                "writable" => set_once(
+                    &mut b.writable,
+                    parse_bool_val(val, line_no, "writable")?,
+                    line_no,
+                    "registers",
+                    "writable",
+                )?,
+                "requires_pre_barrier" => set_once(
+                    &mut b.requires_pre_barrier,
+                    parse_bool_val(val, line_no, "requires_pre_barrier")?,
+                    line_no,
+                    "registers",
+                    "requires_pre_barrier",
+                )?,
+                "requires_iommu_lock" => set_once(
+                    &mut b.requires_iommu_lock,
+                    parse_bool_val(val, line_no, "requires_iommu_lock")?,
+                    line_no,
+                    "registers",
+                    "requires_iommu_lock",
+                )?,
+                "confidence_pct" => set_once(
+                    &mut b.confidence_pct,
+                    parse_u8_val(val, line_no, "confidence_pct")?,
+                    line_no,
+                    "registers",
+                    "confidence_pct",
+                )?,
+                other => {
+                    return Err(HcdParseError::UnknownField {
+                        line: line_no,
+                        section: "registers",
+                        field: other.to_string(),
+                    });
+                }
+            },
+            ActiveSection::Transition(b) => match key {
+                "from_state" => set_once(
+                    &mut b.from_state,
+                    parse_u32_val(val, line_no, "from_state")?,
+                    line_no,
+                    "transitions",
+                    "from_state",
+                )?,
+                "from_label" => set_once(
+                    &mut b.from_label,
+                    parse_quoted_string(val, line_no, "from_label")?,
+                    line_no,
+                    "transitions",
+                    "from_label",
+                )?,
+                "input_symbol" => set_once(
+                    &mut b.input_symbol,
+                    parse_quoted_string(val, line_no, "input_symbol")?,
+                    line_no,
+                    "transitions",
+                    "input_symbol",
+                )?,
+                "output_symbol" => set_once(
+                    &mut b.output_symbol,
+                    parse_quoted_string(val, line_no, "output_symbol")?,
+                    line_no,
+                    "transitions",
+                    "output_symbol",
+                )?,
+                "to_state" => set_once(
+                    &mut b.to_state,
+                    parse_u32_val(val, line_no, "to_state")?,
+                    line_no,
+                    "transitions",
+                    "to_state",
+                )?,
+                "to_label" => set_once(
+                    &mut b.to_label,
+                    parse_quoted_string(val, line_no, "to_label")?,
+                    line_no,
+                    "transitions",
+                    "to_label",
+                )?,
+                "is_fault" => set_once(
+                    &mut b.is_fault,
+                    parse_bool_val(val, line_no, "is_fault")?,
+                    line_no,
+                    "transitions",
+                    "is_fault",
+                )?,
+                "requires_barrier" => set_once(
+                    &mut b.requires_barrier,
+                    parse_bool_val(val, line_no, "requires_barrier")?,
+                    line_no,
+                    "transitions",
+                    "requires_barrier",
+                )?,
+                "requires_iommu_lock" => set_once(
+                    &mut b.requires_iommu_lock,
+                    parse_bool_val(val, line_no, "requires_iommu_lock")?,
+                    line_no,
+                    "transitions",
+                    "requires_iommu_lock",
+                )?,
+                other => {
+                    return Err(HcdParseError::UnknownField {
+                        line: line_no,
+                        section: "transitions",
+                        field: other.to_string(),
+                    });
+                }
+            },
+            ActiveSection::Invariant(b) => match key {
+                "id" => set_once(
+                    &mut b.id,
+                    parse_quoted_string(val, line_no, "id")?,
+                    line_no,
+                    "invariants",
+                    "id",
+                )?,
+                "kind" => {
+                    let s = parse_quoted_string(val, line_no, "kind")?;
+                    let kind =
+                        HcdInvariantKind::from_str_name(&s).ok_or(HcdParseError::InvalidValue {
+                            line: line_no,
+                            field: "kind",
+                            message: "unknown HcdInvariantKind variant",
+                        })?;
+                    set_once(&mut b.kind, kind, line_no, "invariants", "kind")?;
+                }
+                "description" => set_once(
+                    &mut b.description,
+                    parse_quoted_string(val, line_no, "description")?,
+                    line_no,
+                    "invariants",
+                    "description",
+                )?,
+                "smt_assertion" => set_once(
+                    &mut b.smt_assertion,
+                    parse_quoted_string(val, line_no, "smt_assertion")?,
+                    line_no,
+                    "invariants",
+                    "smt_assertion",
+                )?,
+                other => {
+                    return Err(HcdParseError::UnknownField {
+                        line: line_no,
+                        section: "invariants",
+                        field: other.to_string(),
+                    });
+                }
+            },
+        }
+    }
+
+    flush_active_section(
+        active,
+        &mut states,
+        &mut registers,
+        &mut transitions,
+        &mut invariants,
+    )?;
+
+    if !seen_contract {
+        return Err(HcdParseError::MissingSection("contract"));
+    }
+    if !seen_apertures {
+        return Err(HcdParseError::MissingSection("apertures"));
+    }
+
+    let schema_version = require_field(contract_b.schema_version, "contract", "schema_version")?;
+    if schema_version != HCD_SCHEMA_VERSION {
+        return Err(HcdParseError::UnsupportedSchemaVersion(schema_version));
+    }
+
+    let declared_crc = require_field(contract_b.contract_crc32, "contract", "contract_crc32")?;
+
+    let mut contract = HcdContract {
+        schema_version,
+        device_id: require_field(contract_b.device_id, "contract", "device_id")?,
+        compatible: require_field(contract_b.compatible, "contract", "compatible")?,
+        target_arch: require_field(contract_b.target_arch, "contract", "target_arch")?,
+        mmio_base: require_field(apertures_b.mmio_base, "apertures", "mmio_base")?,
+        mmio_size: require_field(apertures_b.mmio_size, "apertures", "mmio_size")?,
+        iommu_aperture_base: require_field(
+            apertures_b.iommu_aperture_base,
+            "apertures",
+            "iommu_aperture_base",
+        )?,
+        iommu_aperture_size: require_field(
+            apertures_b.iommu_aperture_size,
+            "apertures",
+            "iommu_aperture_size",
+        )?,
+        stage0_monitor_base: require_field(
+            apertures_b.stage0_monitor_base,
+            "apertures",
+            "stage0_monitor_base",
+        )?,
+        stage0_monitor_size: require_field(
+            apertures_b.stage0_monitor_size,
+            "apertures",
+            "stage0_monitor_size",
+        )?,
+        initial_state: require_field(contract_b.initial_state, "contract", "initial_state")?,
+        state_count: require_field(contract_b.state_count, "contract", "state_count")?,
+        states,
+        registers,
+        transitions,
+        invariants,
+        contract_crc32: 0,
+    };
+
+    let canonical = export_hcd_toml(&contract);
+    let actual_crc = crc32_ieee(canonical.as_bytes());
+    if actual_crc != declared_crc {
+        return Err(HcdParseError::CrcMismatch {
+            expected: declared_crc,
+            actual: actual_crc,
+        });
+    }
+    contract.contract_crc32 = declared_crc;
+    Ok(contract)
 }

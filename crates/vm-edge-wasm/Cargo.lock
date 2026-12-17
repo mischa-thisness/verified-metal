@@ -4,4 +4,11 @@ version = 4
 
 [[package]]
 name = "vm-edge-wasm"
-version = "0.2.0"
+version = "0.4.0"
+dependencies = [
+ "vm-pcbm-format",
+]
+
+[[package]]
+name = "vm-pcbm-format"
+version = "0.1.0"

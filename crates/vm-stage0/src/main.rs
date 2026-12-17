@@ -16,29 +16,27 @@ use core::arch::{asm, global_asm};
 use core::panic::PanicInfo;
 use core::ptr::{read_volatile, write_volatile};
 
-use stage0_lrat_check::{LratScratch, verify_lrat_binary_with_scratch};
+use stage0_lrat_check::{LratScratch, verify_vmp_container_against_vcg_cnf_with_scratch};
 use vm_isa_rv64::exec::{
     PMP_A_NAPOT, PMP_L, PMP_NAPOT_ALL, PMP_R, PMP_W, PMP_X, pmp_napot_addr,
 };
 use vm_isa_rv64::kernel::{
-    KERNEL_PCBM_SIZE, PCBM_ECALL_EXIT, STAGE0_MONITOR_BASE, STAGE0_MONITOR_SIZE, UART0_MMIO_BASE,
-    UART0_MMIO_SIZE, UMODE_ARENA_BASE, UMODE_ARENA_SIZE, UMODE_CODE_BASE, UMODE_CODE_SIZE,
-    verified_uart_packet_kernel_pcbm,
+    KERNEL_VMP_PCBM_SIZE, PCBM_ECALL_EXIT, STAGE0_MONITOR_BASE, STAGE0_MONITOR_SIZE,
+    UART0_MMIO_BASE, UART0_MMIO_SIZE, UMODE_ARENA_BASE, UMODE_ARENA_SIZE, UMODE_CODE_BASE,
+    UMODE_CODE_SIZE, verified_uart_packet_kernel_vmp_pcbm,
 };
-use vm_pcbm_format::{CAP_UART_MMIO, CAP_WX_STRICT, ISA_RV64GC, PcbmBundle};
+use vm_isa_rv64::stage0_vcg::{
+    STAGE0_VCG_PACKED_CNF_LEN, emit_rv64_stage0_vcg_packed_cnf,
+};
+use vm_pcbm_format::{
+    CAP_UART_MMIO, CAP_WX_STRICT, ISA_RV64GC, PCBM_HEADER_CRC_LEN, PcbmBundle, crc32_ieee,
+};
 
-/// Embedded canonical `.pcbm` v1 bundle assembled at compile time with valid IEEE CRC32s.
-static EMBEDDED_PCBM: [u8; KERNEL_PCBM_SIZE] = verified_uart_packet_kernel_pcbm();
+/// Embedded canonical `.pcbm` v1 bundle (`270` bytes: `72 B` header + `132 B` `.text` + `66 B` `VMP1` `.proof`).
+static EMBEDDED_PCBM: [u8; KERNEL_VMP_PCBM_SIZE] = verified_uart_packet_kernel_vmp_pcbm();
 
-/// Embedded compact binary LRAT proof certificate verified at boot by `stage0-lrat-check`
-/// (proves capability-violation refutation CNF derives empty clause `□` in linear time).
-static STAGE0_LRAT_CNF: [&[i32]; 4] = [&[1, 2], &[-1, 2], &[1, -2], &[-1, -2]];
-static STAGE0_LRAT_BIN: [u8; 14] = [
-    b'a', 5, 4, 0, 1, 2, 0, // Step 5: derive (2) via hints [1, 2]
-    b'a', 6, 0, 5, 3, 4, 0, // Step 6: derive empty clause □ via hints [5, 3, 4]
-];
-
-/// Zero-heap static M-mode `.bss` scratch buffers for `stage0-lrat-check`.
+/// Zero-heap static M-mode `.bss` scratch buffers for `stage0-vcg` + `stage0-lrat-check`.
+static mut VCG_PACKED_CNF: [u8; STAGE0_VCG_PACKED_CNF_LEN] = [0; STAGE0_VCG_PACKED_CNF_LEN];
 static mut LRAT_MARKS: [u16; 64] = [0; 64];
 static mut LRAT_DIR: [u32; 64] = [0; 64];
 
@@ -267,13 +265,42 @@ pub extern "C" fn stage0_main() -> ! {
         halt_forever();
     }
 
-    // 2b. Independently verify binary LRAT proof certificate in M-mode before admitting code.
-    let lrat_bytes: &[u8] = core::hint::black_box(&STAGE0_LRAT_BIN);
+    // 2b. Zero-trust M-mode VCG -> CNF + VMP1 LRAT proof admission:
+    //     Deterministically derive the expected Verification Condition CNF directly from
+    //     `bundle.header` + `bundle.text` and require `bundle.proof` (`VMP1`) to match it
+    //     byte-for-byte before running `stage0-lrat-check`.
+    let text_crc = crc32_ieee(bundle.text);
+    let hdr_crc = crc32_ieee(&raw_pcbm[..PCBM_HEADER_CRC_LEN]);
     let lrat_ok = unsafe {
-        let marks = &mut *core::ptr::addr_of_mut!(LRAT_MARKS);
-        let dir = &mut *core::ptr::addr_of_mut!(LRAT_DIR);
-        let mut scratch = LratScratch::new(marks, dir);
-        verify_lrat_binary_with_scratch(2, &STAGE0_LRAT_CNF, lrat_bytes, &mut scratch).is_ok()
+        let vcg_buf = &mut *core::ptr::addr_of_mut!(VCG_PACKED_CNF);
+        match emit_rv64_stage0_vcg_packed_cnf(
+            hdr,
+            bundle.text,
+            UMODE_CODE_BASE,
+            STAGE0_MONITOR_BASE,
+            STAGE0_MONITOR_SIZE,
+            vcg_buf,
+        ) {
+            Ok((num_vars, _num_clauses, cnf_len)) => {
+                uart_puts(b"STAGE0_VCG_OK\n");
+                let marks = &mut *core::ptr::addr_of_mut!(LRAT_MARKS);
+                let dir = &mut *core::ptr::addr_of_mut!(LRAT_DIR);
+                let mut scratch = LratScratch::new(marks, dir);
+                verify_vmp_container_against_vcg_cnf_with_scratch(
+                    bundle.proof,
+                    text_crc,
+                    hdr_crc,
+                    num_vars,
+                    &vcg_buf[..cnf_len],
+                    &mut scratch,
+                )
+                .is_ok()
+            }
+            Err(_) => {
+                uart_puts(b"STAGE0_VCG_FAIL\n");
+                false
+            }
+        }
     };
     if !lrat_ok {
         uart_puts(b"STAGE0_LRAT_FAIL\n");

@@ -69,31 +69,39 @@ test('public/trace.wasm: classifies all 4 flagship silicon profiles and rejects 
   assert.equal(readStats()[4], 6, 'FSM must trap in FAULT (6)');
 });
 
-test('src/edge.wasm: validates PCBM v1 header + CRC32 and blocks unlocked DMA & bad CRC', async () => {
+test('src/edge.wasm: validates canonical 72-byte PCBM v1 header + CRC32 and blocks unlocked DMA & bad CRC', async () => {
   const ex = await loadWasm('src/edge.wasm');
   const ptr = ex.scratch_ptr();
-  const mem = new Uint8Array(ex.memory.buffer, ptr, 32);
-  const dv = new DataView(ex.memory.buffer, ptr, 32);
+  const mem = new Uint8Array(ex.memory.buffer, ptr, 72);
+  const dv = new DataView(ex.memory.buffer, ptr, 72);
 
   const writeHeader = (flags) => {
+    mem.fill(0);
     mem.set([0x50, 0x43, 0x42, 0x4d], 0); // PCBM
     dv.setUint32(4, 1, true);
     dv.setUint32(8, 2, true); // AArch64
-    dv.setUint32(12, 65536, true);
-    dv.setUint32(16, 4096, true);
-    dv.setUint32(20, 4096, true);
-    dv.setUint32(24, flags, true);
-    const crc = ex.crc32_ieee(28) >>> 0;
-    dv.setUint32(28, crc, true);
+    dv.setUint32(12, 0, true); // entry_offset
+    dv.setUint32(16, 65536, true); // text_size
+    dv.setUint32(20, 4096, true); // proof_size
+    dv.setUint32(24, 4096, true); // wcet_cycles
+    dv.setUint32(28, flags, true); // cap_flags
+    dv.setBigUint64(32, 0x80100000n, true); // arena_base
+    dv.setBigUint64(40, 0x00040000n, true); // arena_size
+    dv.setBigUint64(48, 0x90000000n, true); // mmio_base
+    dv.setBigUint64(56, 0x00010000n, true); // mmio_size
+    const crc = ex.crc32_ieee(64) >>> 0;
+    dv.setUint32(64, crc, true);
+    dv.setUint32(68, 0, true);
   };
 
   writeHeader(3); // DMA + IOMMU_LOCKED
-  assert.equal(ex.validate_pcbm_header(32), 0, 'valid PCBM must pass');
+  assert.equal(ex.validate_pcbm_header(32), 1, 'truncated 32-byte header must reject with code 1');
+  assert.equal(ex.validate_pcbm_header(72), 0, 'valid 72-byte PCBM must pass');
 
   writeHeader(2); // DMA WITHOUT IOMMU lock
-  assert.equal(ex.validate_pcbm_header(32), 7, 'unlocked DMA must reject with code 7');
+  assert.equal(ex.validate_pcbm_header(72), 7, 'unlocked DMA must reject with code 7');
 
   writeHeader(3);
-  mem[28] ^= 0xff; // corrupt CRC
-  assert.equal(ex.validate_pcbm_header(32), 8, 'corrupt CRC must reject with code 8');
+  mem[64] ^= 0xff; // corrupt header CRC32
+  assert.equal(ex.validate_pcbm_header(72), 8, 'corrupt CRC must reject with code 8');
 });

@@ -6,12 +6,15 @@
 //! bare-metal admission. Compiles cleanly on native hosts,
 //! `riscv64gc-unknown-none-elf`, and `wasm32-unknown-unknown`.
 
+pub mod vmp;
+pub use vmp::*;
+
 /// Default variable capacity for stack-backed `verify_lrat` / `verify_lrat_binary`.
 pub const DEFAULT_MAX_VARS: usize = 8_192;
 /// Default clause-ID capacity for stack-backed `verify_lrat` / `verify_lrat_binary`.
 pub const DEFAULT_MAX_CLAUSES: usize = 32_768;
 
-const DERIVED_TAG: u32 = 1u32 << 31;
+pub(crate) const DERIVED_TAG: u32 = 1u32 << 31;
 pub const WIRE_TAG_ADD: u8 = b'a';
 pub const WIRE_TAG_DELETE: u8 = b'd';
 
@@ -267,7 +270,7 @@ pub fn verify_lrat(
 }
 
 #[inline]
-fn write_leb128(mut val: u64, out: &mut [u8], pos: &mut usize) -> Result<(), LratError> {
+pub(crate) fn write_leb128(mut val: u64, out: &mut [u8], pos: &mut usize) -> Result<(), LratError> {
     loop {
         if *pos >= out.len() { return Err(LratError::BufferTooSmall); }
         let mut byte = (val & 0x7F) as u8;
@@ -280,7 +283,7 @@ fn write_leb128(mut val: u64, out: &mut [u8], pos: &mut usize) -> Result<(), Lra
 }
 
 #[inline]
-fn read_leb128(buf: &[u8], pos: &mut usize) -> Result<u64, LratError> {
+pub(crate) fn read_leb128(buf: &[u8], pos: &mut usize) -> Result<u64, LratError> {
     let (mut result, mut shift) = (0u64, 0u32);
     loop {
         if *pos >= buf.len() { return Err(LratError::MalformedBinary { offset: *pos }); }
@@ -303,7 +306,7 @@ fn read_u32_leb128(buf: &[u8], pos: &mut usize) -> Result<u32, LratError> {
 }
 
 #[inline]
-fn decode_wire_lit(raw: u64, num_vars: u32, clause_id: u32) -> Result<usize, LratError> {
+pub(crate) fn decode_wire_lit(raw: u64, num_vars: u32, clause_id: u32) -> Result<usize, LratError> {
     let var = raw >> 1;
     if var == 0 || var > (num_vars as u64) {
         let lit = if var > (i32::MAX as u64) { i32::MIN }
@@ -365,17 +368,19 @@ fn apply_hint_binary(
     Ok(finish_hint(unit, marks, epoch))
 }
 
-/// Verifies a compact binary LRAT proof stream in-place with zero heap allocation.
-pub fn verify_lrat_binary_with_scratch(
+pub(crate) enum OrigStore<'a> {
+    Slices(&'a [&'a [i32]]),
+    PackedCnf(&'a [u8]),
+}
+
+pub(crate) fn verify_binary_stream(
     num_vars: u32,
-    orig_clauses: &[&[i32]],
+    orig: OrigStore<'_>,
     proof_bytes: &[u8],
-    scratch: &mut LratScratch<'_>,
+    marks: &mut [u16],
+    dir: &mut [u32],
+    mut last_id: u32,
 ) -> Result<(), LratError> {
-    if proof_bytes.len() >= (DERIVED_TAG as usize) {
-        return Err(LratError::CapacityExceeded);
-    }
-    let (marks, dir, mut last_id) = init_state(num_vars, orig_clauses, scratch)?;
     let (mut epoch, mut derived_empty, mut pos) = (0u16, false, 0usize);
 
     while pos < proof_bytes.len() {
@@ -406,7 +411,15 @@ pub fn verify_lrat_binary_with_scratch(
                     let entry = lookup_active(dir, last_id, hint_id)
                         .ok_or(LratError::InvalidHintClause { step_id: id, hint_id })?;
                     conflict = if (entry & DERIVED_TAG) == 0 {
-                        apply_hint_slice(orig_clauses[(entry - 1) as usize], num_vars, id, hint_id, marks, epoch)?
+                        let orig_idx = (entry - 1) as usize;
+                        match orig {
+                            OrigStore::Slices(clauses) => {
+                                apply_hint_slice(clauses[orig_idx], num_vars, id, hint_id, marks, epoch)?
+                            }
+                            OrigStore::PackedCnf(cnf) => {
+                                apply_hint_binary(cnf, orig_idx, num_vars, id, hint_id, marks, epoch)?
+                            }
+                        }
                     } else {
                         apply_hint_binary(proof_bytes, (entry & !DERIVED_TAG) as usize, num_vars, id, hint_id, marks, epoch)?
                     };
@@ -424,6 +437,20 @@ pub fn verify_lrat_binary_with_scratch(
         }
     }
     if derived_empty { Ok(()) } else { Err(LratError::MissingEmptyClause) }
+}
+
+/// Verifies a compact binary LRAT proof stream in-place with zero heap allocation.
+pub fn verify_lrat_binary_with_scratch(
+    num_vars: u32,
+    orig_clauses: &[&[i32]],
+    proof_bytes: &[u8],
+    scratch: &mut LratScratch<'_>,
+) -> Result<(), LratError> {
+    if proof_bytes.len() >= (DERIVED_TAG as usize) {
+        return Err(LratError::CapacityExceeded);
+    }
+    let (marks, dir, last_id) = init_state(num_vars, orig_clauses, scratch)?;
+    verify_binary_stream(num_vars, OrigStore::Slices(orig_clauses), proof_bytes, marks, dir, last_id)
 }
 
 /// Verifies a compact binary LRAT proof stream using bounded stack scratch memory.

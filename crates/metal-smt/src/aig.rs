@@ -315,6 +315,23 @@ impl Aig {
         layer[0]
     }
 
+    /// Balanced binary OR-reduction of a slice of literals.
+    pub fn or_many(&mut self, lits: &[AigLit]) -> AigLit {
+        if lits.is_empty() {
+            return AigLit::FALSE;
+        }
+        let mut negated = Vec::with_capacity(lits.len());
+        for &l in lits {
+            if l.is_true() {
+                return AigLit::TRUE;
+            }
+            if !l.is_false() {
+                negated.push(l.not());
+            }
+        }
+        self.and_many(&negated).not()
+    }
+
     /// Evaluates every AIG node in a single linear bottom-up pass using `input_val`.
     pub fn eval_all(&self, mut input_val: impl FnMut(usize) -> bool) -> Vec<bool> {
         let mut vals = vec![false; self.nodes.len()];

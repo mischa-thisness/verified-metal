@@ -90,6 +90,17 @@ impl TargetArch {
             Self::Rv64gc => "RV64GC",
         }
     }
+
+    /// Parses a canonical ISA name (`"x86_64"`, `"AArch64"`, `"RV64GC"`).
+    #[inline]
+    pub fn from_str_name(raw: &str) -> Option<Self> {
+        match raw {
+            "x86_64" => Some(Self::X86_64),
+            "AArch64" => Some(Self::AArch64),
+            "RV64GC" => Some(Self::Rv64gc),
+            _ => None,
+        }
+    }
 }
 
 /// Canonical 32-byte `.vmt` v1 file header.

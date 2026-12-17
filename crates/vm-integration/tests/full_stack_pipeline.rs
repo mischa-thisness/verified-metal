@@ -198,3 +198,115 @@ fn stage0_embedded_binary_lrat_certificate_is_independently_valid_and_tamper_evi
         "1-byte tampered LRAT certificate must be rejected"
     );
 }
+
+#[test]
+fn stage0_in_tcb_vcg_to_cnf_and_vmp_lrat_admits_kernel_and_rejects_dummy_cnf_and_code_mutants() {
+    use stage0_lrat_check::{
+        VmpError, encode_vmp_into, verify_vmp_container_against_vcg_cnf,
+    };
+    use vm_isa_rv64::decode::reg;
+    use vm_isa_rv64::kernel::{
+        KERNEL_CLAMP_INSN_IDX, KERNEL_UART_BASE_INSN_IDX, ROGUE_PMIC_MMIO_BASE,
+        STAGE0_MONITOR_SIZE, UMODE_CODE_BASE, verified_uart_packet_kernel_vmp_pcbm,
+        verified_uart_packet_kernel_words,
+    };
+    use vm_isa_rv64::stage0_vcg::{
+        STAGE0_VCG_PACKED_CNF_LEN, Stage0VcgError, emit_rv64_stage0_vcg_packed_cnf,
+    };
+    use vm_pcbm_format::{PCBM_HEADER_CRC_LEN, crc32_ieee};
+
+    // 1. Canonical 270-byte VMP-carrying .pcbm passes full Stage-0 M-mode VCG -> CNF + LRAT gate!
+    let raw_pcbm = verified_uart_packet_kernel_vmp_pcbm();
+    let bundle = PcbmBundle::parse(&raw_pcbm).expect("canonical VMP .pcbm must parse");
+    let mut vcg_cnf = [0u8; STAGE0_VCG_PACKED_CNF_LEN];
+    let (num_vars, num_clauses, cnf_len) = emit_rv64_stage0_vcg_packed_cnf(
+        &bundle.header,
+        bundle.text,
+        UMODE_CODE_BASE,
+        STAGE0_MONITOR_BASE,
+        STAGE0_MONITOR_SIZE,
+        &mut vcg_cnf,
+    )
+    .expect("Stage-0 VCG must discharge all 6 kernel invariants");
+    assert_eq!((num_vars, num_clauses, cnf_len), (6, 7, 19));
+
+    let text_crc = crc32_ieee(bundle.text);
+    let hdr_crc = crc32_ieee(&raw_pcbm[..PCBM_HEADER_CRC_LEN]);
+    verify_vmp_container_against_vcg_cnf(
+        bundle.proof,
+        text_crc,
+        hdr_crc,
+        num_vars,
+        &vcg_cnf[..cnf_len],
+    )
+    .expect("Stage-0 VCG-bound VMP1 LRAT proof must verify");
+
+    // 2. Dummy-CNF forgery attack: valid text_crc + valid hdr_crc + valid LRAT of [[1], [-1]] -> REJECTED!
+    let dummy_clauses: [&[i32]; 2] = [&[1], &[-1]];
+    let dummy_lrat: [u8; 6] = [b'a', 3, 0, 1, 2, 0];
+    let mut forged_vmp = [0u8; 96];
+    let forged_vmp_len = encode_vmp_into(
+        num_vars,
+        &dummy_clauses,
+        &dummy_lrat,
+        text_crc,
+        hdr_crc,
+        &mut forged_vmp,
+    )
+    .expect("encode forged dummy-CNF VMP1");
+    assert_eq!(
+        verify_vmp_container_against_vcg_cnf(
+            &forged_vmp[..forged_vmp_len],
+            text_crc,
+            hdr_crc,
+            num_vars,
+            &vcg_cnf[..cnf_len],
+        ),
+        Err(VmpError::ExpectedCnfMismatch)
+    );
+
+    // 3. Machine-code Mutant A: replace `ANDI t0, a0, 0x3F` clamp with `ADDI t0, a0, 0` -> REJECTED by Stage-0 VCG!
+    let mut unclamped_words = verified_uart_packet_kernel_words();
+    unclamped_words[KERNEL_CLAMP_INSN_IDX] =
+        encode_const(Instruction::Addi { rd: reg::T0, rs1: reg::A0, imm: 0 });
+    let mut unclamped_text = Vec::new();
+    for w in unclamped_words {
+        unclamped_text.extend_from_slice(&w.to_le_bytes());
+    }
+    let unclamped_raw =
+        encode_pcbm(&verified_uart_packet_kernel_spec(), &unclamped_text, &[]).unwrap();
+    let unclamped_bundle = PcbmBundle::parse(&unclamped_raw).unwrap();
+    assert!(matches!(
+        emit_rv64_stage0_vcg_packed_cnf(
+            &unclamped_bundle.header,
+            unclamped_bundle.text,
+            UMODE_CODE_BASE,
+            STAGE0_MONITOR_BASE,
+            STAGE0_MONITOR_SIZE,
+            &mut vcg_cnf,
+        ),
+        Err(Stage0VcgError::UnauthorizedMemoryWindow { .. })
+    ));
+
+    // 4. Machine-code Mutant B: replace authorized UART0 `0x1000_0000` with rogue PMIC `0x1001_0000` -> REJECTED!
+    let mut rogue_mmio_words = verified_uart_packet_kernel_words();
+    rogue_mmio_words[KERNEL_UART_BASE_INSN_IDX] =
+        encode_const(Instruction::Lui { rd: reg::T3, imm: ROGUE_PMIC_MMIO_BASE as i32 });
+    let mut rogue_text = Vec::new();
+    for w in rogue_mmio_words {
+        rogue_text.extend_from_slice(&w.to_le_bytes());
+    }
+    let rogue_raw = encode_pcbm(&verified_uart_packet_kernel_spec(), &rogue_text, &[]).unwrap();
+    let rogue_bundle = PcbmBundle::parse(&rogue_raw).unwrap();
+    assert!(matches!(
+        emit_rv64_stage0_vcg_packed_cnf(
+            &rogue_bundle.header,
+            rogue_bundle.text,
+            UMODE_CODE_BASE,
+            STAGE0_MONITOR_BASE,
+            STAGE0_MONITOR_SIZE,
+            &mut vcg_cnf,
+        ),
+        Err(Stage0VcgError::UnauthorizedMemoryWindow { .. })
+    ));
+}

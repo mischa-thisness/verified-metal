@@ -64,6 +64,7 @@ jobs:
           OUT=$(timeout 3s qemu-system-riscv64 -machine virt -bios none -nographic -monitor none -serial stdio -kernel crates/vm-stage0/target/riscv64gc-unknown-none-elf/release/vm-stage0 2>&1)
           set -e
           echo "$OUT"
+          echo "$OUT" | grep -q "STAGE0_VCG_OK"
           echo "$OUT" | grep -q "STAGE0_LRAT_OK"
           echo "$OUT" | grep -q "STAGE0_VERIFIED_BOOT"
           echo "$OUT" | grep -q "VM_PCBM_OK"
@@ -76,6 +77,7 @@ jobs:
           python scripts/verify_pcbm_demo.py --self-test --builtin-only
           python scripts/verify_pcbm_demo.py --self-test
           python tools/vmt-qemu-capture/capture_qemu_trace.py --self-test
+          python scripts/emit_physproof_live.py --self-test
 
       - name: Verify Documentation & Visual Surface
         run: |

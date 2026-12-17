@@ -76,8 +76,9 @@ async function runEdgePcbmValidation(
   const inst = await getEdgeInstance();
   const ex = inst.exports as unknown as EdgeExports;
   const ptr = ex.scratch_ptr();
-  const mem = new Uint8Array(ex.memory.buffer, ptr, 32);
-  const dv = new DataView(ex.memory.buffer, ptr, 32);
+  const mem = new Uint8Array(ex.memory.buffer, ptr, 72);
+  const dv = new DataView(ex.memory.buffer, ptr, 72);
+  mem.fill(0);
 
   mem[0] = 0x50; // 'P'
   mem[1] = 0x43; // 'C'
@@ -85,15 +86,21 @@ async function runEdgePcbmValidation(
   mem[3] = 0x4d; // 'M'
   dv.setUint32(4, 1, true);
   dv.setUint32(8, isaId >>> 0, true);
-  dv.setUint32(12, textBytes >>> 0, true);
-  dv.setUint32(16, proofBytes >>> 0, true);
-  dv.setUint32(20, wcetCycles >>> 0, true);
-  const flags = (iommuLocked ? 1 : 0) | (dmaEnabled ? 2 : 0);
-  dv.setUint32(24, flags >>> 0, true);
-  const crc = ex.crc32_ieee(28) >>> 0;
-  dv.setUint32(28, crc, true);
+  dv.setUint32(12, 0, true); // entry_offset
+  dv.setUint32(16, textBytes >>> 0, true);
+  dv.setUint32(20, proofBytes >>> 0, true);
+  dv.setUint32(24, wcetCycles >>> 0, true);
+  const flags = (iommuLocked ? 1 : 0) | (dmaEnabled ? 2 : 0) | (1 << 4);
+  dv.setUint32(28, flags >>> 0, true);
+  dv.setBigUint64(32, 0x80100000n, true); // arena_base
+  dv.setBigUint64(40, 0x00040000n, true); // arena_size
+  dv.setBigUint64(48, 0x90000000n, true); // mmio_base
+  dv.setBigUint64(56, 0x00010000n, true); // mmio_size
+  const crc = ex.crc32_ieee(64) >>> 0;
+  dv.setUint32(64, crc, true);
+  dv.setUint32(68, 0, true);
 
-  const code = ex.validate_pcbm_header(32) >>> 0;
+  const code = ex.validate_pcbm_header(72) >>> 0;
   const reasons: Record<number, string> = {
     0: 'VALID_PCBM_V1_ADMITTED',
     1: 'ERR_TRUNCATED_HEADER',

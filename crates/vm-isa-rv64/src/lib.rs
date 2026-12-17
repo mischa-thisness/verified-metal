@@ -10,4 +10,5 @@
 pub mod decode;
 pub mod exec;
 pub mod kernel;
+pub mod stage0_vcg;
 pub mod verify;

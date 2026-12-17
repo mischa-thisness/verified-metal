@@ -4,10 +4,15 @@
 //! `.pcbm` v1 binary proved by `vm-isa-rv64::verify` with zero drift.
 
 use vm_pcbm_format::{
-    CAP_UART_MMIO, CAP_WX_STRICT, ISA_RV64GC, PCBM_HEADER_SIZE, PcbmHeader, PcbmSpec,
+    CAP_UART_MMIO, CAP_WX_STRICT, ISA_RV64GC, PCBM_HEADER_CRC_LEN, PCBM_HEADER_SIZE, PcbmHeader,
+    PcbmSpec, crc32_ieee, crc32_ieee_two,
 };
 
 use crate::decode::{Instruction, encode_const, reg};
+use crate::stage0_vcg::{
+    STAGE0_VCG_CANONICAL_LRAT, STAGE0_VCG_CANONICAL_PACKED_CNF, STAGE0_VCG_NUM_CLAUSES,
+    STAGE0_VCG_NUM_VARS, STAGE0_VCG_PACKED_CNF_LEN,
+};
 
 /// Stage-0 Monitor RAM physical base address (QEMU `virt` DRAM reset address).
 pub const STAGE0_MONITOR_BASE: u64 = 0x8000_0000;
@@ -41,6 +46,10 @@ pub const KERNEL_INSN_COUNT: usize = 33;
 pub const KERNEL_TEXT_SIZE: usize = KERNEL_INSN_COUNT * 4;
 /// Total encoded byte size of the embedded `.pcbm` v1 bundle (`72 + 132 = 204` bytes).
 pub const KERNEL_PCBM_SIZE: usize = PCBM_HEADER_SIZE + KERNEL_TEXT_SIZE;
+/// Byte size of the canonical VCG-bound `VMP1` proof container (`36 + 19 + 11 = 66` bytes).
+pub const KERNEL_VMP_PROOF_SIZE: usize = 36 + STAGE0_VCG_PACKED_CNF_LEN + 11;
+/// Total encoded byte size of the VCG+LRAT proof-carrying `.pcbm` v1 bundle (`72 + 132 + 66 = 270` bytes).
+pub const KERNEL_VMP_PCBM_SIZE: usize = PCBM_HEADER_SIZE + KERNEL_TEXT_SIZE + KERNEL_VMP_PROOF_SIZE;
 
 /// Instruction index of `ANDI t0, a0, 0x3F` (packet length clamp).
 pub const KERNEL_CLAMP_INSN_IDX: usize = 2;
@@ -170,6 +179,111 @@ pub const fn verified_uart_packet_kernel_pcbm() -> [u8; KERNEL_PCBM_SIZE] {
     while j < KERNEL_TEXT_SIZE {
         out[PCBM_HEADER_SIZE + j] = text[j];
         j += 1;
+    }
+    out
+}
+
+/// Build the canonical 66-byte `VMP1` proof container binding `verified_uart_packet_kernel`'s
+/// `.text` CRC32, `.pcbm` header-prefix CRC32, 19-byte Stage-0 VCG packed CNF, and 11-byte
+/// binary `LRAT` proof at compile time (`const fn`).
+pub const fn verified_uart_packet_kernel_vmp_proof() -> [u8; KERNEL_VMP_PROOF_SIZE] {
+    let text = verified_uart_packet_kernel_text();
+    let dummy_proof = [0u8; KERNEL_VMP_PROOF_SIZE];
+    let pre_hdr = PcbmHeader::build_const(verified_uart_packet_kernel_spec(), &text, &dummy_proof);
+    let pre_hdr_bytes = pre_hdr.to_le_bytes();
+
+    let mut hdr_prefix = [0u8; PCBM_HEADER_CRC_LEN];
+    let mut k = 0;
+    while k < PCBM_HEADER_CRC_LEN {
+        hdr_prefix[k] = pre_hdr_bytes[k];
+        k += 1;
+    }
+    let text_crc = crc32_ieee(&text);
+    let hdr_crc = crc32_ieee(&hdr_prefix);
+
+    let mut vmp = [0u8; KERNEL_VMP_PROOF_SIZE];
+    // [0..4] magic "VMP1", [4..6] version = 1, [6..8] flags = 0
+    vmp[0] = b'V';
+    vmp[1] = b'M';
+    vmp[2] = b'P';
+    vmp[3] = b'1';
+    vmp[4] = 1;
+    vmp[5] = 0;
+    vmp[6] = 0;
+    vmp[7] = 0;
+
+    let nv = STAGE0_VCG_NUM_VARS.to_le_bytes();
+    let nc = STAGE0_VCG_NUM_CLAUSES.to_le_bytes();
+    let cl = (STAGE0_VCG_PACKED_CNF_LEN as u32).to_le_bytes();
+    let ll = (STAGE0_VCG_CANONICAL_LRAT.len() as u32).to_le_bytes();
+    let tc = text_crc.to_le_bytes();
+    let hc = hdr_crc.to_le_bytes();
+
+    let mut i = 0;
+    while i < 4 {
+        vmp[8 + i] = nv[i];
+        vmp[12 + i] = nc[i];
+        vmp[16 + i] = cl[i];
+        vmp[20 + i] = ll[i];
+        vmp[24 + i] = tc[i];
+        vmp[28 + i] = hc[i];
+        i += 1;
+    }
+
+    let mut c = 0;
+    while c < STAGE0_VCG_PACKED_CNF_LEN {
+        vmp[36 + c] = STAGE0_VCG_CANONICAL_PACKED_CNF[c];
+        c += 1;
+    }
+    let mut l = 0;
+    while l < STAGE0_VCG_CANONICAL_LRAT.len() {
+        vmp[36 + STAGE0_VCG_PACKED_CNF_LEN + l] = STAGE0_VCG_CANONICAL_LRAT[l];
+        l += 1;
+    }
+
+    let mut head32 = [0u8; 32];
+    let mut h = 0;
+    while h < 32 {
+        head32[h] = vmp[h];
+        h += 1;
+    }
+    let mut body = [0u8; STAGE0_VCG_PACKED_CNF_LEN + 11];
+    let mut b = 0;
+    while b < body.len() {
+        body[b] = vmp[36 + b];
+        b += 1;
+    }
+    let container_crc = crc32_ieee_two(&head32, &body).to_le_bytes();
+    vmp[32] = container_crc[0];
+    vmp[33] = container_crc[1];
+    vmp[34] = container_crc[2];
+    vmp[35] = container_crc[3];
+    vmp
+}
+
+/// Build the complete proof-carrying `.pcbm` v1 bundle (`270` bytes: `72 B` header +
+/// `132 B` RV64IM `.text` + `66 B` VCG-bound `VMP1` `LRAT` `.proof`) at compile time.
+pub const fn verified_uart_packet_kernel_vmp_pcbm() -> [u8; KERNEL_VMP_PCBM_SIZE] {
+    let text = verified_uart_packet_kernel_text();
+    let proof = verified_uart_packet_kernel_vmp_proof();
+    let header = PcbmHeader::build_const(verified_uart_packet_kernel_spec(), &text, &proof);
+    let hdr_bytes = header.to_le_bytes();
+
+    let mut out = [0u8; KERNEL_VMP_PCBM_SIZE];
+    let mut i = 0;
+    while i < PCBM_HEADER_SIZE {
+        out[i] = hdr_bytes[i];
+        i += 1;
+    }
+    let mut j = 0;
+    while j < KERNEL_TEXT_SIZE {
+        out[PCBM_HEADER_SIZE + j] = text[j];
+        j += 1;
+    }
+    let mut p = 0;
+    while p < KERNEL_VMP_PROOF_SIZE {
+        out[PCBM_HEADER_SIZE + KERNEL_TEXT_SIZE + p] = proof[p];
+        p += 1;
     }
     out
 }
