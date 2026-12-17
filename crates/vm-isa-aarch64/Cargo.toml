@@ -1,0 +1,16 @@
+[package]
+name = "vm-isa-aarch64"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Clean-room ARMv8-A A64 decoder/encoder, cycle-accurate EL2/EL0 Stage-2 firewall emulator, and static machine-code verifier for .pcbm bundles."
+
+[features]
+default = ["std"]
+std = ["vm-pcbm-format/std"]
+
+[dependencies]
+vm-pcbm-format = { path = "../vm-pcbm-format" }
+
+[dev-dependencies]
+stage0-lrat-check = { path = "../stage0-lrat-check" }

@@ -1,0 +1,18 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/stage0-lrat-check",
+    "crates/metal-smt",
+    "crates/vm-pcbm-format",
+    "crates/vm-isa-rv64",
+    "crates/vm-isa-aarch64",
+    "crates/vmt-format",
+    "crates/vm-trace-learn",
+    "crates/vm-integration",
+]
+exclude = [
+    "crates/vm-stage0",
+    "crates/vm-smt-wasm",
+    "crates/vm-trace-wasm",
+    "crates/vm-edge-wasm",
+]

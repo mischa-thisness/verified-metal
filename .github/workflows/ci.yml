@@ -17,10 +17,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Rust (wasm32-unknown-unknown + riscv64gc-unknown-none-elf)
+      - name: Set up Rust (wasm32-unknown-unknown + riscv64gc-unknown-none-elf + aarch64-unknown-none)
         uses: dtolnay/rust-toolchain@stable
         with:
-          targets: wasm32-unknown-unknown,riscv64gc-unknown-none-elf
+          targets: wasm32-unknown-unknown,riscv64gc-unknown-none-elf,aarch64-unknown-none
 
       - name: Install QEMU RISC-V & LLVM objcopy
         run: |
@@ -51,6 +51,7 @@ jobs:
           cargo check --manifest-path crates/stage0-lrat-check/Cargo.toml --target wasm32-unknown-unknown
           cargo check --manifest-path crates/vm-pcbm-format/Cargo.toml --target riscv64gc-unknown-none-elf
           cargo check --manifest-path crates/vm-isa-rv64/Cargo.toml --no-default-features --target riscv64gc-unknown-none-elf
+          cargo check --manifest-path crates/vm-isa-aarch64/Cargo.toml --no-default-features --target aarch64-unknown-none
           cargo check --manifest-path crates/vmt-format/Cargo.toml --no-default-features --target wasm32-unknown-unknown
 
       - name: Build All 3 Rust Wasm Cores (+simd128) & Bare-Metal Stage-0 RV64GC Binary

@@ -11,6 +11,12 @@ use std::sync::Mutex;
 
 use metal_smt::{LratCertificate, SmtContext, SolveResult};
 use stage0_lrat_check::LratError;
+use vm_isa_aarch64::kernel::{STAGE0_EL2_MONITOR_BASE, STAGE0_EL2_MONITOR_SIZE};
+use vm_isa_aarch64::verify::{
+    AuthorizedRegion as Aarch64AuthorizedRegion, LoopObligation as Aarch64LoopObligation,
+    MemoryObligation as Aarch64MemoryObligation, SmtRefutationOracle as Aarch64SmtRefutationOracle,
+    VerifyError as Aarch64VerifyError,
+};
 use vm_isa_rv64::kernel::{STAGE0_MONITOR_BASE, STAGE0_MONITOR_SIZE};
 use vm_isa_rv64::verify::{
     AuthorizedRegion, LoopObligation, MemoryObligation, SmtRefutationOracle, VerifyError,
@@ -194,6 +200,172 @@ impl SmtRefutationOracle for MetalSmtRv64Oracle {
             last_bin = cert
                 .to_binary()
                 .map_err(|_| VerifyError::OracleRefuted { pc: lob.back_edge_pc })?;
+            last_cert = Some(cert);
+        }
+
+        let mut guard = self.collected.lock().expect("lock poisoned");
+        guard.memory_proofs = mem_obligations.len();
+        guard.loop_proofs = loop_obligations.len();
+        guard.total_lrat_steps = total_steps;
+        guard.combined_lrat_binary = last_bin;
+        guard.last_cert = last_cert;
+
+        Ok(Some(total_steps as u64))
+    }
+}
+
+/// Real `vm_isa_aarch64::verify::SmtRefutationOracle` backed by clean-room `metal-smt`
+/// 64-bit `QF_BV` refutation and independently checked by `stage0-lrat-check` on every
+/// memory access and loop termination obligation lifted from raw 32-bit AArch64 (`A64`) code.
+pub struct MetalSmtAarch64Oracle {
+    monitor_base: u64,
+    monitor_size: u64,
+    collected: Mutex<Rv64SmtProofBundle>,
+}
+
+impl MetalSmtAarch64Oracle {
+    pub fn new() -> Self {
+        Self::with_monitor_window(STAGE0_EL2_MONITOR_BASE, STAGE0_EL2_MONITOR_SIZE)
+    }
+
+    pub fn with_monitor_window(monitor_base: u64, monitor_size: u64) -> Self {
+        Self {
+            monitor_base,
+            monitor_size,
+            collected: Mutex::new(Rv64SmtProofBundle {
+                memory_proofs: 0,
+                loop_proofs: 0,
+                total_lrat_steps: 0,
+                combined_lrat_binary: Vec::new(),
+                last_cert: None,
+            }),
+        }
+    }
+
+    pub fn take_proof_bundle(&self) -> Rv64SmtProofBundle {
+        self.collected.lock().expect("lock poisoned").clone()
+    }
+
+    fn prove_memory_obligation(
+        &self,
+        bundle: &PcbmBundle<'_>,
+        code_base: u64,
+        ob: &Aarch64MemoryObligation,
+    ) -> Result<LratCertificate, Aarch64VerifyError> {
+        let (reg_base, reg_size) = match ob.region {
+            Aarch64AuthorizedRegion::Arena => (bundle.header.arena_base, bundle.header.arena_size),
+            Aarch64AuthorizedRegion::Mmio => (bundle.header.mmio_base, bundle.header.mmio_size),
+            Aarch64AuthorizedRegion::CodeReadOnly => (code_base, bundle.header.text_size as u64),
+        };
+        let reg_end = reg_base
+            .checked_add(reg_size)
+            .ok_or(Aarch64VerifyError::AddressOverflow { pc: ob.pc })?;
+        let mon_end = self
+            .monitor_base
+            .checked_add(self.monitor_size)
+            .ok_or(Aarch64VerifyError::AddressOverflow { pc: ob.pc })?;
+
+        let mut smt = SmtContext::new();
+        let addr = smt.bv_var("addr", 64);
+        let lo = smt.bv_const(ob.addr_min, 64);
+        let hi = smt.bv_const(ob.addr_max, 64);
+        let in_lo = smt.bv_uge(&addr, &lo);
+        let in_hi = smt.bv_ule(&addr, &hi);
+        smt.assert(in_lo);
+        smt.assert(in_hi);
+
+        let width = smt.bv_const(ob.width_bytes as u64, 64);
+        let (end_addr, wrap_carry) = smt.bv_add_with_carry(&addr, &width);
+
+        let c_reg_base = smt.bv_const(reg_base, 64);
+        let c_reg_end = smt.bv_const(reg_end, 64);
+        let below_reg = smt.bv_ult(&addr, &c_reg_base);
+        let above_reg = smt.bv_ugt(&end_addr, &c_reg_end);
+        let outside_reg = smt.bool_or(below_reg, above_reg);
+
+        let c_mon_base = smt.bv_const(self.monitor_base, 64);
+        let c_mon_end = smt.bv_const(mon_end, 64);
+        let end_gt_mon_base = smt.bv_ugt(&end_addr, &c_mon_base);
+        let addr_lt_mon_end = smt.bv_ult(&addr, &c_mon_end);
+        let hits_monitor = smt.bool_and(end_gt_mon_base, addr_lt_mon_end);
+
+        let bad_a = smt.bool_or(wrap_carry, outside_reg);
+        let any_violation = smt.bool_or(bad_a, hits_monitor);
+        smt.assert(any_violation);
+
+        match smt.solve() {
+            SolveResult::Unsat(cert) => {
+                cert.verify()
+                    .map_err(|_| Aarch64VerifyError::OracleRefuted { pc: ob.pc })?;
+                cert.verify_binary()
+                    .map_err(|_| Aarch64VerifyError::OracleRefuted { pc: ob.pc })?;
+                Ok(cert)
+            }
+            SolveResult::Sat(_) => Err(Aarch64VerifyError::OracleRefuted { pc: ob.pc }),
+        }
+    }
+
+    fn prove_loop_obligation(
+        &self,
+        bundle: &PcbmBundle<'_>,
+        ob: &Aarch64LoopObligation,
+    ) -> Result<LratCertificate, Aarch64VerifyError> {
+        let mut smt = SmtContext::new();
+        let iters = smt.bv_var("loop_iters", 32);
+        let max_it = smt.bv_const(ob.max_iterations, 32);
+        let bounded = smt.bv_ule(&iters, &max_it);
+        smt.assert(bounded);
+
+        let wcet = smt.bv_const(bundle.header.wcet_cycles as u64, 32);
+        let exceeds = smt.bv_ugt(&iters, &wcet);
+        smt.assert(exceeds);
+
+        match smt.solve() {
+            SolveResult::Unsat(cert) => {
+                cert.verify()
+                    .map_err(|_| Aarch64VerifyError::OracleRefuted { pc: ob.back_edge_pc })?;
+                cert.verify_binary()
+                    .map_err(|_| Aarch64VerifyError::OracleRefuted { pc: ob.back_edge_pc })?;
+                Ok(cert)
+            }
+            SolveResult::Sat(_) => Err(Aarch64VerifyError::OracleRefuted { pc: ob.back_edge_pc }),
+        }
+    }
+}
+
+impl Default for MetalSmtAarch64Oracle {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Aarch64SmtRefutationOracle for MetalSmtAarch64Oracle {
+    fn verify_obligations(
+        &self,
+        bundle: &PcbmBundle<'_>,
+        code_base: u64,
+        mem_obligations: &[Aarch64MemoryObligation],
+        loop_obligations: &[Aarch64LoopObligation],
+    ) -> Result<Option<u64>, Aarch64VerifyError> {
+        let mut total_steps = 0usize;
+        let mut last_bin = Vec::new();
+        let mut last_cert = None;
+
+        for ob in mem_obligations {
+            let cert = self.prove_memory_obligation(bundle, code_base, ob)?;
+            total_steps += cert.steps.len();
+            last_bin = cert
+                .to_binary()
+                .map_err(|_| Aarch64VerifyError::OracleRefuted { pc: ob.pc })?;
+            last_cert = Some(cert);
+        }
+
+        for lob in loop_obligations {
+            let cert = self.prove_loop_obligation(bundle, lob)?;
+            total_steps += cert.steps.len();
+            last_bin = cert
+                .to_binary()
+                .map_err(|_| Aarch64VerifyError::OracleRefuted { pc: lob.back_edge_pc })?;
             last_cert = Some(cert);
         }
 

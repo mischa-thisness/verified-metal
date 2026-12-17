@@ -310,3 +310,152 @@ fn stage0_in_tcb_vcg_to_cnf_and_vmp_lrat_admits_kernel_and_rejects_dummy_cnf_and
         Err(Stage0VcgError::UnauthorizedMemoryWindow { .. })
     ));
 }
+
+#[test]
+fn full_stack_aarch64_el2_stage0_vcg_vmp_lrat_forgery_rejection_and_stage2_fault_trap() {
+    use stage0_lrat_check::{
+        VmpError, encode_vmp_into, verify_vmp_container_against_vcg_cnf,
+    };
+    use vm_integration::MetalSmtAarch64Oracle;
+    use vm_isa_aarch64::decode::{Instruction as A64Insn, encode_const as a64_encode, reg as a64_reg};
+    use vm_isa_aarch64::exec::{
+        Aarch64Emulator, HaltReason as A64Halt, TrapCause as A64Trap,
+    };
+    use vm_isa_aarch64::kernel::{
+        EL0_ARENA_BASE, EL0_CODE_BASE, EXPECTED_KERNEL_UART_OUTPUT as A64_EXPECTED_UART,
+        KERNEL_CLAMP_INSN_IDX as A64_CLAMP_IDX, PCBM_SVC_EXIT_SYSCALL, STAGE0_EL2_MONITOR_BASE,
+        STAGE0_EL2_MONITOR_SIZE, verified_aarch64_uart_kernel_spec,
+        verified_aarch64_uart_kernel_vmp_pcbm, verified_aarch64_uart_kernel_words,
+    };
+    use vm_isa_aarch64::stage0_vcg::{
+        STAGE0_VCG_PACKED_CNF_LEN as A64_VCG_CNF_LEN, Stage0VcgError as A64VcgErr,
+        emit_aarch64_stage0_vcg_packed_cnf,
+    };
+    use vm_isa_aarch64::verify::{
+        VerifyConfig as A64VerifyConfig, verify_bundle_with_oracle as a64_verify_with_oracle,
+    };
+    use vm_pcbm_format::{PCBM_HEADER_CRC_LEN, crc32_ieee};
+
+    // 1. Canonical 278-byte VMP-carrying AArch64 .pcbm passes Stage-0 EL2 VCG -> CNF + LRAT gate!
+    let raw_pcbm = verified_aarch64_uart_kernel_vmp_pcbm();
+    let bundle = PcbmBundle::parse(&raw_pcbm).expect("canonical AArch64 VMP .pcbm must parse");
+    let mut vcg_cnf = [0u8; A64_VCG_CNF_LEN];
+    let (num_vars, num_clauses, cnf_len) = emit_aarch64_stage0_vcg_packed_cnf(
+        &bundle.header,
+        bundle.text,
+        EL0_CODE_BASE,
+        STAGE0_EL2_MONITOR_BASE,
+        STAGE0_EL2_MONITOR_SIZE,
+        &mut vcg_cnf,
+    )
+    .expect("Stage-0 AArch64 EL2 VCG must discharge all 6 kernel invariants");
+    assert_eq!((num_vars, num_clauses, cnf_len), (6, 7, 19));
+
+    let text_crc = crc32_ieee(bundle.text);
+    let hdr_crc = crc32_ieee(&raw_pcbm[..PCBM_HEADER_CRC_LEN]);
+    verify_vmp_container_against_vcg_cnf(
+        bundle.proof,
+        text_crc,
+        hdr_crc,
+        num_vars,
+        &vcg_cnf[..cnf_len],
+    )
+    .expect("Stage-0 AArch64 VCG-bound VMP1 LRAT proof must verify");
+
+    // 2. Lift raw A64 machine words and prove EVERY memory access & loop bound in `metal-smt` + `stage0-lrat-check`!
+    let oracle = MetalSmtAarch64Oracle::new();
+    let report = a64_verify_with_oracle(&bundle, &A64VerifyConfig::default(), &oracle)
+        .expect("verified AArch64 kernel must pass abstract + metal-smt LRAT oracle");
+    let smt_proofs = oracle.take_proof_bundle();
+    assert!(smt_proofs.memory_proofs >= 7);
+    assert_eq!(smt_proofs.loop_proofs, 1);
+    assert!(smt_proofs.total_lrat_steps > 0);
+    assert_eq!(report.oracle_proof_id, Some(smt_proofs.total_lrat_steps as u64));
+
+    // 3. Boot on cycle-accurate AArch64 EL2/EL0 Stage-2 (`VTTBR_EL2`) firewall emulator!
+    let mut cpu = Aarch64Emulator::new();
+    let outcome = cpu.run_el0_payload(
+        bundle.text,
+        bundle.header.entry_offset,
+        42,
+        16,
+        bundle.header.wcet_cycles as u64,
+    );
+    assert_eq!(
+        outcome.halt,
+        A64Halt::El0Svc {
+            imm16: 0,
+            syscall_id: PCBM_SVC_EXIT_SYSCALL,
+            exit_code: 0,
+        }
+    );
+    assert_eq!(outcome.uart_tx.as_slice(), A64_EXPECTED_UART);
+
+    // 4. Dummy-CNF forgery attack: exact text_crc + hdr_crc + valid LRAT of `[[1], [-1]]` -> REJECTED!
+    let dummy_clauses: [&[i32]; 2] = [&[1], &[-1]];
+    let dummy_lrat: [u8; 6] = [b'a', 3, 0, 1, 2, 0];
+    let mut forged_vmp = [0u8; 96];
+    let forged_len = encode_vmp_into(
+        num_vars,
+        &dummy_clauses,
+        &dummy_lrat,
+        text_crc,
+        hdr_crc,
+        &mut forged_vmp,
+    )
+    .expect("encode forged AArch64 dummy-CNF VMP1");
+    assert_eq!(
+        verify_vmp_container_against_vcg_cnf(
+            &forged_vmp[..forged_len],
+            text_crc,
+            hdr_crc,
+            num_vars,
+            &vcg_cnf[..cnf_len],
+        ),
+        Err(VmpError::ExpectedCnfMismatch)
+    );
+
+    // 5. Stage-2 Out-of-Bounds Mutant: remove `AND x10, x0, #0x3F` clamp -> rejected statically
+    //    by BOTH Stage-0 VCG and metal-smt oracle AND trapped dynamically by VTTBR_EL2 Stage-2!
+    let mut oob_words = verified_aarch64_uart_kernel_words();
+    oob_words[A64_CLAMP_IDX] = a64_encode(A64Insn::AddImm {
+        rd: a64_reg::X10,
+        rn: a64_reg::X0,
+        imm12: 0,
+        shift12: false,
+    });
+    let mut oob_text = Vec::with_capacity(oob_words.len() * 4);
+    for w in oob_words {
+        oob_text.extend_from_slice(&w.to_le_bytes());
+    }
+    let oob_raw = encode_pcbm(&verified_aarch64_uart_kernel_spec(), &oob_text, &[]).unwrap();
+    let oob_bundle = PcbmBundle::parse(&oob_raw).unwrap();
+
+    assert!(matches!(
+        emit_aarch64_stage0_vcg_packed_cnf(
+            &oob_bundle.header,
+            oob_bundle.text,
+            EL0_CODE_BASE,
+            STAGE0_EL2_MONITOR_BASE,
+            STAGE0_EL2_MONITOR_SIZE,
+            &mut vcg_cnf,
+        ),
+        Err(A64VcgErr::UnauthorizedMemoryWindow { .. })
+    ));
+    assert!(
+        a64_verify_with_oracle(&oob_bundle, &A64VerifyConfig::default(), &MetalSmtAarch64Oracle::new())
+            .is_err(),
+        "unclamped AArch64 OOB mutant must be statically rejected"
+    );
+
+    let mut trap_cpu = Aarch64Emulator::new();
+    let trap_out = trap_cpu.run_el0_payload(oob_bundle.text, 0, 0x80, 0, 256);
+    assert!(matches!(
+        trap_out.halt,
+        A64Halt::Trap {
+            cause: A64Trap::Stage2DataAbortWrite,
+            far,
+            ..
+        } if far == EL0_ARENA_BASE + 0xFFC0 + 0x80
+    ));
+}
