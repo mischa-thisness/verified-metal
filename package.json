@@ -14,6 +14,7 @@
     "build:wasm": "node scripts/build_wasm.mjs",
     "build:stage0": "node scripts/build_stage0.mjs",
     "build:stage0:aarch64": "node scripts/build_stage0.mjs --aarch64",
+    "build:stage0:x86_64": "node scripts/build_stage0.mjs --x86_64",
     "test:rust:wasm": "cargo test --manifest-path crates/vm-smt-wasm/Cargo.toml && cargo test --manifest-path crates/vm-trace-wasm/Cargo.toml && cargo test --manifest-path crates/vm-edge-wasm/Cargo.toml",
     "test:rust:core": "cargo test --manifest-path crates/stage0-lrat-check/Cargo.toml && cargo test --manifest-path crates/metal-smt/Cargo.toml --release && cargo test --manifest-path crates/vm-pcbm-format/Cargo.toml && cargo test --manifest-path crates/vm-isa-rv64/Cargo.toml && cargo test --manifest-path crates/vm-isa-aarch64/Cargo.toml && cargo test --manifest-path crates/vm-isa-x86_64/Cargo.toml && cargo test --manifest-path crates/vmt-format/Cargo.toml && cargo test --manifest-path crates/vm-trace-learn/Cargo.toml --release && cargo test --manifest-path crates/vm-integration/Cargo.toml --release",
     "test:rust": "npm run test:rust:wasm && npm run test:rust:core",

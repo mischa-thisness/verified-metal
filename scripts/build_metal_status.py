@@ -4,10 +4,10 @@
 Pure Python >= 3.10 standard library (zero third-party packages, zero PII, zero local
 user paths or hostnames).
 
-Emits canonical `schema: "vm-status-v1"` JSON capturing live crate counts, RV64GC &
-AArch64 EL2 bare-metal Stage-0 ROM metrics, Observatory subsystem ledger rows, U3
-`metal-smt` + `Trace2FSM` verification counts, and pipeline gate states, with optional
-authenticated upload (`PUT /`, `X-PhysProof-File: metal-status.json`) to
+Emits canonical `schema: "vm-status-v1"` JSON capturing live crate counts, RV64GC,
+AArch64 EL2, and x86-64 PVH bare-metal Stage-0 ROM metrics, Observatory subsystem ledger
+rows, U3 `metal-smt` + `Trace2FSM` verification counts, and pipeline gate states, with
+optional authenticated upload (`PUT /`, `X-PhysProof-File: metal-status.json`) to
 `https://physproof.thisness.us`.
 """
 from __future__ import annotations
@@ -157,6 +157,10 @@ def build_metal_status(
         repo_root / "crates" / "vm-stage0-aarch64" / "build" / "stage0-aarch64.bin",
         fallback=19524,
     )
+    x86_64_rom_bytes = _read_rom_bytes(
+        repo_root / "crates" / "vm-stage0-x86_64" / "build" / "stage0-x86_64.bin",
+        fallback=23340,
+    )
 
     wasm_manifest = _read_wasm_manifest(repo_root)
     wasm_cores = len(wasm_manifest) if wasm_manifest else 3
@@ -222,6 +226,28 @@ def build_metal_status(
                 ],
                 "status": "pass",
             },
+            {
+                "id": "x86_64",
+                "name": "x86-64 PVH Ring-0",
+                "privilege_transition": "PVH 32->64 Ring-0 -> VMX/EPT+VT-d",
+                "stage0_crate": "vm-stage0-x86_64",
+                "isa_crate": "vm-isa-x86_64",
+                "target": "x86_64-unknown-none",
+                "rom_bytes": x86_64_rom_bytes,
+                "pcbm_bytes": 454,
+                "text_bytes": 316,
+                "proof_bytes": 66,
+                "isolation": "4KB EPT W^X + Locked VT-d SLPT + LFENCE/MFENCE Constant-Time",
+                "qemu_machine": "q35",
+                "qemu_boot_tokens": [
+                    "STAGE0_X86_64_VCG_OK",
+                    "STAGE0_X86_64_LRAT_OK",
+                    "STAGE0_X86_64_VERIFIED_BOOT",
+                    "VM_X86_64_PCBM_OK",
+                    "PCBM_X86_64_HALT_OK",
+                ],
+                "status": "pass",
+            },
         ],
         "subsystems": [
             {
@@ -261,6 +287,15 @@ def build_metal_status(
                 "metric": f"{aarch64_rom_bytes} B ROM · 278 B .pcbm",
             },
             {
+                "id": "x86_64-stage0",
+                "name": "vm-isa-x86_64 + vm-stage0-x86_64",
+                "layer": "x86-64 PVH Bare-Metal Monitor",
+                "in_tcb": True,
+                "status": "pass",
+                "proof_surface": "In-TCB x86-64 VCG -> CNF + 4KB EPT/VT-d/LFENCE CT + QEMU q35 PVH",
+                "metric": f"{x86_64_rom_bytes} B ROM · 454 B .pcbm",
+            },
+            {
                 "id": "metal-smt",
                 "name": "metal-smt",
                 "layer": "QF_ABV + LRAT Solver",
@@ -297,6 +332,7 @@ def build_metal_status(
             "wasm_cores": wasm_cores,
             "rv64_pcbm_bytes": 270,
             "aarch64_pcbm_bytes": 278,
+            "x86_64_pcbm_bytes": 454,
             "smt_fuzz_total": 10000,
             "smt_fuzz_disagreements": 0,
             "smt_lrat_verified": 3754,
@@ -353,25 +389,33 @@ def run_self_test() -> None:
     doc = build_metal_status(generated_utc="2026-12-17T22:00:00Z")
     assert doc["schema"] == SCHEMA_VERSION
     assert doc["external_deps"] == 0
-    assert doc["crate_count"] >= 12
+    assert doc["crate_count"] >= 15
     assert len(doc["commit_sha"]) == 40
     assert 7 <= len(doc["commit_sha_short"]) <= 12
     assert doc["commit"]["full"] == doc["commit_sha"]
     assert doc["commit"]["short"] == doc["commit_sha_short"]
 
     isa_ids = [isa["id"] for isa in doc["isas"]]
-    assert isa_ids == ["rv64gc", "aarch64"], isa_ids
+    assert isa_ids == ["rv64gc", "aarch64", "x86_64"], isa_ids
     assert doc["isas"][0]["pcbm_bytes"] == 270
     assert doc["isas"][1]["pcbm_bytes"] == 278
+    assert doc["isas"][2]["pcbm_bytes"] == 454
+    assert doc["isas"][2]["rom_bytes"] > 0
     assert "STAGE0_VCG_OK" in doc["isas"][0]["qemu_boot_tokens"]
     assert "STAGE0_AARCH64_VCG_OK" in doc["isas"][1]["qemu_boot_tokens"]
     assert "PCBM_AARCH64_HALT_OK" in doc["isas"][1]["qemu_boot_tokens"]
+    assert "STAGE0_X86_64_VCG_OK" in doc["isas"][2]["qemu_boot_tokens"]
+    assert "STAGE0_X86_64_LRAT_OK" in doc["isas"][2]["qemu_boot_tokens"]
+    assert "STAGE0_X86_64_VERIFIED_BOOT" in doc["isas"][2]["qemu_boot_tokens"]
+    assert "VM_X86_64_PCBM_OK" in doc["isas"][2]["qemu_boot_tokens"]
+    assert "PCBM_X86_64_HALT_OK" in doc["isas"][2]["qemu_boot_tokens"]
 
     expected_subsystems = [
         "PhysProofSoC.Lrat0 (#103)",
         "stage0-lrat-check",
         "vm-isa-rv64 + vm-stage0",
         "vm-isa-aarch64 + vm-stage0-aarch64",
+        "vm-isa-x86_64 + vm-stage0-x86_64",
         "metal-smt",
         "vm-trace-learn + vmt-format",
         "vm-edge-wasm + vm-smt-wasm + vm-trace-wasm",
@@ -383,6 +427,7 @@ def run_self_test() -> None:
     assert m["wasm_cores"] == 3
     assert m["rv64_pcbm_bytes"] == 270
     assert m["aarch64_pcbm_bytes"] == 278
+    assert m["x86_64_pcbm_bytes"] == 454
     assert m["smt_fuzz_total"] == 10000
     assert m["smt_fuzz_disagreements"] == 0
     assert m["smt_lrat_verified"] == 3754
@@ -417,7 +462,7 @@ def run_self_test() -> None:
 
     print(
         f"build_metal_status.py self-test: PASS "
-        f"(schema={SCHEMA_VERSION}, crates={doc['crate_count']}, isas=2, subsystems=7, zero-PII verified)"
+        f"(schema={SCHEMA_VERSION}, crates={doc['crate_count']}, isas=3, subsystems=8, zero-PII verified)"
     )
 
 

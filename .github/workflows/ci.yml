@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   verify-all:
-    name: Rust Crates + QEMU RV64GC & AArch64 EL2 Stage-0 Boot + Wasm + Z3 Mutant Gate
+    name: Rust Crates + QEMU RV64GC, AArch64 EL2 & x86-64 PVH Stage-0 Boot + Wasm + Z3 Mutant Gate
     runs-on: ubuntu-latest
     env:
       PHYSPROOF_SYNC_TOKEN: ${{ secrets.PHYSPROOF_SYNC_TOKEN }}
@@ -25,13 +25,14 @@ jobs:
         with:
           targets: wasm32-unknown-unknown,riscv64gc-unknown-none-elf,aarch64-unknown-none,x86_64-unknown-none
 
-      - name: Install QEMU RISC-V, QEMU ARM64 & LLVM objcopy
+      - name: Install QEMU RISC-V, QEMU ARM64, QEMU x86-64 & LLVM objcopy
         run: |
           sudo apt-get update -qq
           (sudo apt-get install -y -qq qemu-system-riscv || sudo apt-get install -y -qq qemu-system-misc)
-          sudo apt-get install -y -qq qemu-system-arm llvm
+          sudo apt-get install -y -qq qemu-system-arm qemu-system-x86 llvm
           qemu-system-riscv64 --version
           qemu-system-aarch64 --version
+          qemu-system-x86_64 --version
 
       - name: Set up Node.js 22
         uses: actions/setup-node@v4
@@ -53,15 +54,17 @@ jobs:
           npm run test:rust
           cargo check --manifest-path crates/stage0-lrat-check/Cargo.toml --target riscv64gc-unknown-none-elf
           cargo check --manifest-path crates/stage0-lrat-check/Cargo.toml --target aarch64-unknown-none
+          cargo check --manifest-path crates/stage0-lrat-check/Cargo.toml --target x86_64-unknown-none
           cargo check --manifest-path crates/stage0-lrat-check/Cargo.toml --target wasm32-unknown-unknown
           cargo check --manifest-path crates/vm-pcbm-format/Cargo.toml --target riscv64gc-unknown-none-elf
           cargo check --manifest-path crates/vm-pcbm-format/Cargo.toml --target aarch64-unknown-none
+          cargo check --manifest-path crates/vm-pcbm-format/Cargo.toml --target x86_64-unknown-none
           cargo check --manifest-path crates/vm-isa-rv64/Cargo.toml --no-default-features --target riscv64gc-unknown-none-elf
           cargo check --manifest-path crates/vm-isa-aarch64/Cargo.toml --no-default-features --target aarch64-unknown-none
           cargo check --manifest-path crates/vm-isa-x86_64/Cargo.toml --no-default-features --target x86_64-unknown-none
           cargo check --manifest-path crates/vmt-format/Cargo.toml --no-default-features --target wasm32-unknown-unknown
 
-      - name: Build All 3 Rust Wasm Cores (+simd128) & Bare-Metal Stage-0 RV64GC + AArch64 EL2 Binaries
+      - name: Build All 3 Rust Wasm Cores (+simd128) & Bare-Metal Stage-0 RV64GC + AArch64 EL2 + x86-64 PVH Binaries
         run: |
           npm run build:wasm
           npm run build:stage0
@@ -89,6 +92,18 @@ jobs:
           echo "$OUT" | grep -q "STAGE0_AARCH64_VERIFIED_BOOT"
           echo "$OUT" | grep -q "VM_AARCH64_PCBM_OK"
           echo "$OUT" | grep -q "PCBM_AARCH64_HALT_OK"
+
+      - name: Boot Bare-Metal Stage-0 x86-64 PVH Firmware Live on QEMU q35
+        run: |
+          set +e
+          OUT=$(timeout 5s qemu-system-x86_64 -machine q35 -cpu qemu64 -m 128M -nographic -monitor none -serial stdio -no-reboot -device isa-debug-exit,iobase=0xf4,iosize=0x04 -kernel crates/vm-stage0-x86_64/target/x86_64-unknown-none/release/vm-stage0-x86_64 2>&1)
+          set -e
+          echo "$OUT"
+          echo "$OUT" | grep -q "STAGE0_X86_64_VCG_OK"
+          echo "$OUT" | grep -q "STAGE0_X86_64_LRAT_OK"
+          echo "$OUT" | grep -q "STAGE0_X86_64_VERIFIED_BOOT"
+          echo "$OUT" | grep -q "VM_X86_64_PCBM_OK"
+          echo "$OUT" | grep -q "PCBM_X86_64_HALT_OK"
 
       - name: Typecheck Worker, Test Compiled Wasm Cores & Run Python Z3 + .vmt Gates
         run: |

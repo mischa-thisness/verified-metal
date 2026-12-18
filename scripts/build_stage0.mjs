@@ -100,6 +100,111 @@ function verifyLeadingAarch64Instructions(raw) {
   return words;
 }
 
+function verifyX86_64PvhElfNote(elfBuf) {
+  if (elfBuf.length < 64) {
+    throw new Error(`vm-stage0-x86_64 ELF truncated (${elfBuf.length} bytes)`);
+  }
+  const eType = elfBuf.readUInt16LE(16);
+  if (eType !== 2) {
+    throw new Error(`Expected ET_EXEC (2) for vm-stage0-x86_64 ELF64, got e_type=${eType}`);
+  }
+  const eEntry = elfBuf.readBigUInt64LE(24);
+  if (eEntry !== 0x0010_0000n) {
+    throw new Error(`Expected x86_64 ELF entry 0x100000, got 0x${eEntry.toString(16)}`);
+  }
+  const ePhoff = Number(elfBuf.readBigUInt64LE(32));
+  const ePhentsize = elfBuf.readUInt16LE(54);
+  const ePhnum = elfBuf.readUInt16LE(56);
+
+  let foundLoad = false;
+  let pvhEntry = null;
+  for (let i = 0; i < ePhnum; i++) {
+    const off = ePhoff + i * ePhentsize;
+    if (off + 56 > elfBuf.length) {
+      throw new Error(`ELF64 program header ${i} out of bounds`);
+    }
+    const pType = elfBuf.readUInt32LE(off);
+    const pOffset = Number(elfBuf.readBigUInt64LE(off + 8));
+    const pPaddr = elfBuf.readBigUInt64LE(off + 24);
+    const pFilesz = Number(elfBuf.readBigUInt64LE(off + 32));
+
+    if (pType === 1 && pPaddr === 0x0010_0000n) {
+      if (pFilesz > 65_536) {
+        throw new Error(`x86_64 PT_LOAD FileSize (${pFilesz} bytes) exceeds 64 KiB ROM window`);
+      }
+      foundLoad = true;
+    }
+    if (pType === 4) {
+      let cur = pOffset;
+      const end = pOffset + pFilesz;
+      while (cur + 12 <= end && cur + 12 <= elfBuf.length) {
+        const namesz = elfBuf.readUInt32LE(cur);
+        const descsz = elfBuf.readUInt32LE(cur + 4);
+        const ntype = elfBuf.readUInt32LE(cur + 8);
+        const nameOff = cur + 12;
+        const nameAligned = (namesz + 3) & ~3;
+        const descOff = nameOff + nameAligned;
+        const descAligned = (descsz + 3) & ~3;
+        if (descOff + descsz > end) break;
+
+        const nameBytes = elfBuf.subarray(nameOff, nameOff + namesz);
+        if (
+          ntype === 18 &&
+          namesz === 4 &&
+          descsz === 4 &&
+          nameBytes[0] === 0x58 &&
+          nameBytes[1] === 0x65 &&
+          nameBytes[2] === 0x6e &&
+          nameBytes[3] === 0x00
+        ) {
+          pvhEntry = elfBuf.readUInt32LE(descOff);
+          break;
+        }
+        cur = descOff + descAligned;
+      }
+    }
+  }
+
+  if (!foundLoad) {
+    throw new Error('Missing PT_LOAD segment at physical address 0x00100000 in vm-stage0-x86_64');
+  }
+  if (pvhEntry !== 0x0010_0000) {
+    throw new Error(
+      `Missing or invalid PVH XEN_ELFNOTE_PHYS32_ENTRY (type=18, expected 0x00100000, got ${
+        pvhEntry === null ? 'none' : '0x' + pvhEntry.toString(16)
+      })`
+    );
+  }
+  return pvhEntry;
+}
+
+function verifyLeadingX86_64Instructions(raw) {
+  if (raw.length < 32) {
+    throw new Error(`stage0-x86_64.bin unexpectedly small (${raw.length} bytes)`);
+  }
+  if (raw.length > 65_536) {
+    throw new Error(
+      `stage0-x86_64.bin (${raw.length} bytes) exceeds 64 KiB Stage-0 x86-64 Monitor ROM window`
+    );
+  }
+
+  // Entry sequence at 0x0010_0000 must begin with `cli` (0xFA), `cld` (0xFC), `mov esp, imm32` (0xBC).
+  if (raw[0] !== 0xfa || raw[1] !== 0xfc || raw[2] !== 0xbc) {
+    throw new Error(
+      `Expected x86_64 _start32 prologue fa fc bc (cli; cld; mov esp, imm32), got ${raw
+        .subarray(0, 4)
+        .toString('hex')}`
+    );
+  }
+
+  const words = [];
+  for (let i = 0; i < 8; i++) {
+    const w = raw.readUInt32LE(i * 4);
+    words.push(`0x${w.toString(16).padStart(8, '0')}`);
+  }
+  return words;
+}
+
 function buildTarget(objcopy, cfg) {
   const stage0Dir = path.join(root, 'crates', cfg.crateName);
   const manifest = path.join(stage0Dir, 'Cargo.toml');
@@ -140,6 +245,10 @@ function buildTarget(objcopy, cfg) {
     throw new Error(`Output ${elfPath} is not a valid little-endian ${cfg.archLabel} ELF64 binary`);
   }
 
+  if (cfg.verifyElf) {
+    cfg.verifyElf(elfBuf);
+  }
+
   fs.mkdirSync(buildDir, { recursive: true });
   console.log(`Running ${objcopy} -O binary (${cfg.binName})...`);
   const copyRes = spawnSync(objcopy, ['-O', 'binary', elfPath, binPath], {
@@ -158,6 +267,9 @@ function buildTarget(objcopy, cfg) {
   console.log(
     `Verified ${cfg.archLabel} entry words @ ${cfg.entryAddr}: ${entryWords.slice(0, 4).join(' ')}`
   );
+  if (cfg.pvhNoteSummary) {
+    console.log(cfg.pvhNoteSummary);
+  }
 }
 
 const TARGETS = {
@@ -179,14 +291,28 @@ const TARGETS = {
     entryAddr: '0x40000000',
     verifyEntry: verifyLeadingAarch64Instructions,
   },
+  x86_64: {
+    crateName: 'vm-stage0-x86_64',
+    targetTriple: 'x86_64-unknown-none',
+    binName: 'stage0-x86_64.bin',
+    elfMachine: 62, // EM_X86_64 (0x3E)
+    archLabel: 'x86_64',
+    entryAddr: '0x00100000',
+    verifyElf: verifyX86_64PvhElfNote,
+    verifyEntry: verifyLeadingX86_64Instructions,
+    pvhNoteSummary: 'Verified x86_64 PVH PT_NOTE: owner="Xen", type=18 (XEN_ELFNOTE_PHYS32_ENTRY), entry=0x00100000',
+  },
 };
 
 const args = new Set(process.argv.slice(2));
 const onlyRv64 = args.has('--rv64');
 const onlyAarch64 = args.has('--aarch64');
+const onlyX86_64 = args.has('--x86_64');
+const anyFlag = onlyRv64 || onlyAarch64 || onlyX86_64;
 const selected = [];
-if (onlyRv64 || (!onlyRv64 && !onlyAarch64)) selected.push(TARGETS.rv64);
-if (onlyAarch64 || (!onlyRv64 && !onlyAarch64)) selected.push(TARGETS.aarch64);
+if (onlyRv64 || !anyFlag) selected.push(TARGETS.rv64);
+if (onlyAarch64 || !anyFlag) selected.push(TARGETS.aarch64);
+if (onlyX86_64 || !anyFlag) selected.push(TARGETS.x86_64);
 
 const objcopy = findLlvmObjcopy();
 if (!objcopy) {

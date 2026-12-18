@@ -14,6 +14,7 @@ members = [
 exclude = [
     "crates/vm-stage0",
     "crates/vm-stage0-aarch64",
+    "crates/vm-stage0-x86_64",
     "crates/vm-smt-wasm",
     "crates/vm-trace-wasm",
     "crates/vm-edge-wasm",
