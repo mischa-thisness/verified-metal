@@ -52,6 +52,7 @@ jobs:
       - name: Run All Rust Crates (Native + Cross-Target #![no_std] Checks)
         run: |
           npm run test:rust
+          cargo test --manifest-path crates/vm-trace-learn/Cargo.toml --features qtest --release
           cargo check --manifest-path crates/stage0-lrat-check/Cargo.toml --target riscv64gc-unknown-none-elf
           cargo check --manifest-path crates/stage0-lrat-check/Cargo.toml --target aarch64-unknown-none
           cargo check --manifest-path crates/stage0-lrat-check/Cargo.toml --target x86_64-unknown-none
@@ -105,6 +106,26 @@ jobs:
           echo "$OUT" | grep -q "VM_X86_64_PCBM_OK"
           echo "$OUT" | grep -q "PCBM_X86_64_HALT_OK"
 
+      - name: Boot Bare-Metal Stage-0 RV64GC Closed-Loop Control Flight (4D CartPole + 6D Quadrotor) on QEMU virt
+        run: |
+          OUT=$(timeout 5s qemu-system-riscv64 -machine virt -bios none -nographic -monitor none -serial stdio -kernel crates/vm-stage0/target/riscv64gc-unknown-none-elf/release/vm-stage0-flight 2>&1)
+          echo "$OUT"
+          echo "$OUT" | grep -q "STAGE0_TAMPER_REJECT_OK"
+          echo "$OUT" | grep -q "STAGE0_VCG_OK"
+          echo "$OUT" | grep -q "STAGE0_LRAT_OK"
+          echo "$OUT" | grep -q "STAGE0_VERIFIED_BOOT"
+          echo "$OUT" | grep -q "CARTPOLE4D_V0=66374 CARTPOLE4D_V100=0 CARTPOLE4D_VTRAP=25166"
+          echo "$OUT" | grep -q "QUADROTOR6D_V0=11777 QUADROTOR6D_V100=0 QUADROTOR6D_VTRAP=11325"
+          echo "$OUT" | grep -q "FLIGHT_STEPS=100"
+          echo "$OUT" | grep -q "FLIGHT_CONVERGED_OK"
+          echo "$OUT" | grep -q "PCBM_HALT_OK"
+
+      - name: Run Live Headless QEMU qtest Interleaved BBC Active L* (x86_64 Q35 + RISC-V virt)
+        run: |
+          OUT=$(cargo run --release --manifest-path crates/vm-trace-learn/Cargo.toml --features qtest --example qtest_bbc_runner -- --w-depth 1 --equiv-walks 25 --verify-walks 40 2>&1)
+          echo "$OUT"
+          echo "$OUT" | grep -q "ALL LIVE QEMU QTEST INTERLEAVED BBC RUNS COMPLETE: 5/5 HCD1 VERIFIED + 3/3 RAW VIOLATIONS CONFIRMED"
+
       - name: Typecheck Worker, Test Compiled Wasm Cores & Run Python Z3 + .vmt Gates
         run: |
           npm run check
@@ -124,6 +145,7 @@ jobs:
           test -f docs/TRACE2FSM_PLAN.md
           test -f docs/SMT_SOLVER_PLAN.md
           test -f docs/HARDWARE_90PCT.md
+          test -f docs/BARE_METAL_FLIGHT_AND_QTEST_BBC_RECEIPT.md
           test -f docs/assets/hero-banner.png
           test -f docs/assets/architecture.png
           test -f docs/assets/stack-collapse.png

@@ -8,6 +8,7 @@ pub mod bbc;
 pub mod importers;
 pub mod lstar;
 pub mod oracle;
+pub mod qtest_bbc;
 
 pub use crate::bbc::{
     BbcConfig, BbcConfirmedViolation, BbcHcdBundle, BbcProperty, BbcResult, BbcTelemetry,
@@ -25,4 +26,10 @@ pub use crate::lstar::{
 pub use crate::oracle::{
     AppleDcpDartOracle, BuggyDeviceMutant, BuggyMutantKind, HwAction, HwResponse, NvmeQueueOracle,
     PeripheralProfile, Smmuv3VtdOracle, VirtioBlkOracle, VirtioNetOracle,
+};
+pub use crate::qtest_bbc::{
+    DiscoveredQtestDevice, MockQtestTransport, QemuQtestProcess, QtestDeviceKind, QtestError,
+    QtestHardwareOracle, QtestIrqEvent, QtestReply, QtestTransport, QtestTransportStats,
+    Stage0GuardMode, discover_qtest_device, parse_qtest_line, pci_cfg_read8, pci_cfg_read32,
+    pci_cfg_write32,
 };

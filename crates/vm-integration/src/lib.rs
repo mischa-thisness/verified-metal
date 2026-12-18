@@ -9,6 +9,8 @@
 
 use std::sync::Mutex;
 
+pub mod flight;
+
 use metal_smt::{LratCertificate, SmtContext, SolveResult};
 use stage0_lrat_check::LratError;
 use vm_isa_aarch64::kernel::{STAGE0_EL2_MONITOR_BASE, STAGE0_EL2_MONITOR_SIZE};

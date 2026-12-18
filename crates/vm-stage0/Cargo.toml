@@ -3,7 +3,16 @@ name = "vm-stage0"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
+default-run = "vm-stage0"
 description = "Bare-metal #![no_std] RV64GC Stage-0 Resident Firmware Monitor for Proof-Carrying Bare-Metal (.pcbm) boot."
+
+[[bin]]
+name = "vm-stage0"
+path = "src/main.rs"
+
+[[bin]]
+name = "vm-stage0-flight"
+path = "src/bin/vm_stage0_flight.rs"
 
 [dependencies]
 vm-pcbm-format = { path = "../vm-pcbm-format" }
